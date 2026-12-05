@@ -41,7 +41,9 @@ test("berpindah dari riwayat impor ke kandidat dan revisi saat respons masih ter
     data: { ...oldRow.data, liters: 15 } };
   const reply = (rows) => new Response(JSON.stringify({ role: "reviewer", rows, more: false }));
   window.fetch = async (path) => {
-    const mode = new URL(path, window.location.href).searchParams.get("view");
+    const request = new URL(path, window.location.href);
+    if (request.pathname === "/api/pendamping") return new Response(JSON.stringify({ devices: [], jobs: [] }));
+    const mode = request.searchParams.get("view");
     if (mode === "imports") {
       return reply([{ id: "receipt", file_name: "IW29_sintetis.xlsx",
         imported_at: "2026-12-05T13:00:00Z", counts: countFields }]);

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { createClient } from "@supabase/supabase-js";
+import Companion from "./Companion.jsx";
 import "./style.css";
 
 const url = import.meta.env.VITE_SUPABASE_URL;
@@ -177,7 +178,10 @@ function Dashboard({ session }) {
 
   const changeView = (next) => { setView(next); setPage(0); };
   return <>
-    {role === "reviewer" && <Upload session={session} onReceipt={() => setRevision((old) => old + 1)} />}
+    {role === "reviewer" && <>
+      <Companion session={session} onImport={() => setRevision((old) => old + 1)} />
+      <Upload session={session} onReceipt={() => setRevision((old) => old + 1)} />
+    </>}
     <section className="panel results">
       <nav aria-label="Tampilan IW29">
         <button type="button" aria-pressed={view === "imports"} onClick={() => changeView("imports")}>Riwayat impor</button>

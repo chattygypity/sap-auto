@@ -45,4 +45,13 @@ td small { display: block; color: #485c54; margin-top: 3px; }
 .badge.ready { background: #d9eee1; color: #1b4d37; }
 .text-button { color: #155142; border: 0; padding: 0; min-height: 28px; background: none; text-decoration: underline; }
 .paging { justify-content: flex-end; align-items: center; margin-top: 12px; }
+.companion form { margin-top: 12px; }
+.companion small { color: #485c54; overflow-wrap: anywhere; }
+.companion-jobs { padding: 0; margin: 14px 0 0; list-style: none; }
+.companion-jobs li { border-top: 1px solid #d3ddd5; padding: 10px 0; }
+.companion-jobs small { display: block; }
+.companion-jobs button { margin: 7px 7px 0 0; }
+.companion-devices summary { cursor: pointer; font-weight: 650; }
+.companion-key { margin: 12px 0; padding: 12px; background: #e9f5eb; border-radius: 7px; }
+.companion-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
 @media (max-width: 600px) { .account span { display: none; } .file { width: 100%; } }
