@@ -21,3 +21,9 @@ MVP menerima paling banyak 15.000 baris per file. Gunakan dua XLSX berperiode tu
 Reviewer memilih PC dan tanggal WITA di panel **Ekspor dari SAP**. PC mengklaim pekerjaan dari API Pendamping, mengekspor IW29 menjadi XLSX lokal, lalu mengirim file ke bucket IW29. Panel menampilkan status ekspor, koneksi terakhir PC, dan tanda terima. Sesi SAP ganda memerlukan keputusan reviewer peminta.
 
 Di PC dengan paket Portable, gunakan PENDAMPING-WEB.cmd dengan pilihan --setup, --check, atau --run. Gunakan --recover dengan XLSX asli jika hasil SAP perlu direkonsiliasi. Deployment Preview yang diproteksi memerlukan akses otomasi Vercel di PC di samping kunci Pendamping. Keduanya tersimpan melalui DPAPI.
+
+## Realisasi dan Laporan BBM
+
+Laporan historis membaca salinan Google Sheets yang diaktifkan di Supabase setelah rekonsiliasi. Google Sheets tetap melayani realisasi yang sedang berjalan. Form dan laporan Pilot Supabase memakai transaksi yang ditetapkan khusus untuk pilot. Operator mencatat input manual. Reviewer juga bisa mencatat penyaluran dari kandidat IW29 dan melengkapi SAP_MENYUSUL. Simpan penyaluran di satu jalur.
+
+Ringkasan, tren GM, perbandingan unit kerja dan unduhan CSV tersedia per bulan serta filter. Lihat docs/PANDUAN-BBM-SUPABASE.md di paket sumber Windows untuk prosedur salinan dan rekonsiliasi.

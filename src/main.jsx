@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { createClient } from "@supabase/supabase-js";
 import Companion from "./Companion.jsx";
+import Bbm from "./Bbm.jsx";
 import "./style.css";
 
 const url = import.meta.env.VITE_SUPABASE_URL;
@@ -123,7 +124,7 @@ function Upload({ session, onReceipt }) {
   </section>;
 }
 
-function ReportTable({ view, rows, openHistory }) {
+function ReportTable({ view, rows, openHistory, onRealize }) {
   if (!rows.length) return <p className="empty">Belum ada data untuk ditampilkan.</p>;
   if (view === "imports") return <div className="scroll"><table>
     <thead><tr><th>File / waktu impor WITA</th>{Object.values(counts).map((label) => <th key={label}>{label}</th>)}</tr></thead>
@@ -142,12 +143,17 @@ function ReportTable({ view, rows, openHistory }) {
       <td><span className={row.status === "SIAP" ? "badge ready" : "badge"}>{row.indication ? row.status : "TANPA INDIKASI"}</span>
         {row.reason && <small>{row.reason}</small>}<small>{row.data.userStatus}</small></td>
       <td>{row.data.description || "—"}<small>{row.data.sortField}</small></td>
-      <td>{time.format(new Date(row.exported_at))}</td>
+      <td>{time.format(new Date(row.exported_at))}
+        {view === "candidates" && onRealize && row.indication && row.valid_notif &&
+          <button className="text-button realize-action" type="button" onClick={() => onRealize(row)}>Catat realisasi</button>}
+      </td>
     </tr>)}</tbody>
   </table></div>;
 }
 
 function Dashboard({ session }) {
+  const [bbmOpen, setBbmOpen] = useState(false);
+  const [candidate, setCandidate] = useState(null);
   const [view, setView] = useState("imports");
   const [status, setStatus] = useState("BBM");
   const [search, setSearch] = useState("");
@@ -177,7 +183,10 @@ function Dashboard({ session }) {
   }, [session, params, requestKey]);
 
   const changeView = (next) => { setView(next); setPage(0); };
+  if (bbmOpen) return <Bbm session={session} role={role} picked={candidate} clearPicked={() => setCandidate(null)}
+    close={() => { setBbmOpen(false); setCandidate(null); }} />;
   return <>
+    {role && <div className="iw29-bbm-link"><button className="secondary" onClick={() => setBbmOpen(true)}>Realisasi dan Laporan BBM</button></div>}
     {role === "reviewer" && <>
       <Companion session={session} onImport={() => setRevision((old) => old + 1)} />
       <Upload session={session} onReceipt={() => setRevision((old) => old + 1)} />
@@ -203,7 +212,9 @@ function Dashboard({ session }) {
       </div>}
       {error && <p className="error" role="alert">{error}</p>}
       {!error && !result && <p role="status">Memuat data…</p>}
-      {result && <ReportTable view={view} rows={result.rows} openHistory={(id) => {
+      {result && <ReportTable view={view} rows={result.rows} onRealize={role === "reviewer" ? (row) => {
+        setCandidate(row); setBbmOpen(true);
+      } : undefined} openHistory={(id) => {
         setHistory(id); changeView("history");
       }} />}
       {result && (page > 0 || result.more) && <div className="paging">

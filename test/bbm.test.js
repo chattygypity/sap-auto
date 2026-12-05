@@ -1,0 +1,81 @@
+import assert from "node:assert/strict";
+import { readdir, readFile } from "node:fs/promises";
+import { test } from "node:test";
+import { PGlite } from "@electric-sql/pglite";
+
+const dir = new URL("../supabase/migrations/", import.meta.url);
+const source = "fixture";
+const id = (n) => "00000000-0000-4000-8000-" + String(n).padStart(12, "0");
+const [reviewer, operator, outsider] = [id(1),id(2),id(3)];
+const month = "2026-11-01";
+const catalog = { units: [{ unit:"Sarana",dept:"Operasi" }], vehicles:[{ key:"DD01",plate:"DD 01",type:"Mobil" }],
+  drivers:[{ name:"Pengemudi Uji" }], rates:[{fuel:"Solar",day:"2026-10-01",rate:10000},
+    {fuel:"Solar",day:"2026-11-01",rate:12345}], mapping:[] };
+const record = { day:"2026-11-03", notif:"00000031", order:"0000031", requester:"Uji", unit:"Sarana", category:"Dinas",
+  fuel:"Solar", liters:"1.5", driver:"Pengemudi Uji", vehicle:"DD01", destination:"Lokasi Uji", odoStart:20, odoEnd:25 };
+const oldRow = [3,"legacy1","2026-10-03","00000001","0000001","Sarana","Operasi","Dinas","Solar",2.5,25000,"DD 01","APPR","SAP"];
+const currentRow = [4,"legacy2","2026-11-03","00000001","0000001","Sarana","Operasi","Dinas","Solar",10,123450,"DD 01","APPR","SAP"];
+const lastYearRow = [5,"legacy3","2025-11-03","00000002","0000002","Sarana","Operasi","Pribadi","Solar",4,40000,"DD 01","","Manual"];
+
+test("salinan lengkap, laporan historis, penyaluran pilot, dan pelengkapan SAP", async () => {
+  const db = new PGlite();
+  try {
+    await db.exec("create role anon; create role authenticated; create role service_role bypassrls; " +
+      "create schema auth; create table auth.users(id uuid primary key); create schema storage; " +
+      "create table storage.buckets(id text primary key,name text,public bool,file_size_limit int,allowed_mime_types text[]);");
+    for (const name of (await readdir(dir)).filter((name)=>name.endsWith(".sql")).sort()) {
+      await db.exec(await readFile(new URL(name,dir),"utf8"));
+    }
+    await db.query("insert into auth.users values ($1),($2),($3)", [reviewer,operator,outsider]);
+    await db.query("insert into public.iw29_members values ($1,'reviewer'),($2,'operator')", [reviewer,operator]);
+    const sync = id(4);
+    await db.query("insert into public.bbm_sheet_sync(id,source,workbook_hash,captured_at,expected_rows,catalog,report_month) values($1,$2,$3,now(),3,$4,$5)",
+      [sync,source,"f".repeat(64),JSON.stringify(catalog),month]);
+    await assert.rejects(db.query("select public.bbm_publish_sheet_snapshot($1)",[sync]), /belum lengkap/);
+    for (const row of [oldRow,currentRow,lastYearRow]) {
+      await db.query("insert into public.bbm_sheet_rows values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)",[sync,...row]);
+    }
+    const published = (await db.query("select public.bbm_publish_sheet_snapshot($1) result",[sync])).rows[0].result;
+    assert.equal(published.rows, 3);
+    await db.query("insert into public.iw29_imports(id,source,sha256,file_name,object_path,selected_on,exported_at) values($1,$2,$3,'fixture','fixture','2026-11-03','2026-11-03T12:00:00Z')",[id(12),source,"e".repeat(64)]);
+    const sap = { day:"2026-11-03", order:"", fuel:"Solar", liters:3, userStatus:"NOAP" };
+    await db.query("insert into public.iw29_snapshots values($1,$2,$3,'2026-11-03T12:00:00Z',2,'00000042',true,'TINJAU',true,'', $4)",
+      [source,"a".repeat(32),id(12),JSON.stringify(sap)]);
+    await db.exec("set role service_role");
+    const report = async(lane,dept="",fuel="",category="") => (await db.query(
+      "select public.bbm_report($1,$2,$3,$4,$5,$6,0,50) result",[source,lane,month,dept,fuel,category])).rows[0].result;
+    async function post(actor,action,body) {
+      return (await db.query("select public.bbm_post($1,$2,$3,$4) result",[source,actor,action,JSON.stringify(body)])).rows[0].result;
+    }
+    const old = await report("sheets");
+    assert.deepEqual(old.summary,{count:1,liters:10,cost:123450});
+    assert.equal(old.units[0].last_liters,2.5);
+    assert.equal(old.units[0].year_liters,4);
+    assert.equal(old.units[0].mom,3);
+    assert.equal(old.trend[10].liters,10);
+    assert.equal((await report("sheets","","","Pribadi")).summary.count,0);
+    assert.equal(old.rows[0].notif,"00000001");
+
+    await assert.rejects(post(outsider,"manual",{...record,requestId:id(5)}), /Peran/);
+    await assert.rejects(post(operator,"manual",{...record,requestId:id(6),order:"0000001"}), /salinan Google Sheets/);
+    const live = await post(operator,"manual",{...record,requestId:id(5)});
+    assert.equal(live.cost,18518);
+    assert.equal((await post(operator,"manual",{...record,requestId:id(5)})).id,live.id);
+    await assert.rejects(post(operator,"manual",{...record,requestId:id(7)}),/Supabase/);
+    await assert.rejects(post(operator,"approve",{...record,requestId:id(8),delivered:true}),/Peran/);
+    await assert.rejects(post(reviewer,"approve",{...record,requestId:id(8),snapshot:"b".repeat(32),delivered:true}),/Kandidat/);
+    const inputs = {...record,requestId:id(8),snapshot:"a".repeat(32),order:"",liters:3,sapStatus:"NOAP"};
+    await assert.rejects(post(reviewer,"approve",inputs), /disalurkan/);
+    const pending = await post(reviewer,"approve",{...inputs,delivered:true});
+    assert.equal(pending.status,"SAP_MENYUSUL");
+    const completed = await post(reviewer,"complete",{id:pending.id,revision:1,order:"0000042",sapStatus:"APPR"});
+    assert.deepEqual(completed,{id:pending.id,revision:2,status:"DISETUJUI"});
+    assert.equal((await post(reviewer,"complete",{id:pending.id,revision:1,order:"0000042",sapStatus:"APPR"})).already,true);
+    const pilot = await report("pilot");
+    assert.deepEqual(pilot.summary,{count:2,liters:4.5,cost:55553});
+    assert.deepEqual((await report("sheets")).summary,old.summary);
+    await db.exec("reset role; set role authenticated");
+    await assert.rejects(db.query("select * from public.bbm_realizations"), /permission denied/);
+    await assert.rejects(db.query("select public.bbm_report(null,null,null,null,null,null,null,null)"), /permission denied/);
+  } finally { await db.close(); }
+});
