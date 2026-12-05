@@ -154,19 +154,26 @@ function Dashboard({ session }) {
   const [history, setHistory] = useState("");
   const [page, setPage] = useState(0);
   const [revision, setRevision] = useState(0);
-  const [result, setResult] = useState(null);
+  const [response, setResponse] = useState(null);
   const [role, setRole] = useState("");
-  const [error, setError] = useState("");
+  const params = new URLSearchParams({ view, status, page, notif: view === "history" ? history : notif }).toString();
+  const requestKey = revision + ":" + params;
+  const matchingResponse = response?.key === requestKey ? response : null;
+  const result = matchingResponse?.data;
+  const error = matchingResponse?.error;
+
   useEffect(() => {
     let current = true;
-    setResult(null);
-    setError("");
-    const params = new URLSearchParams({ view, status, page, notif: view === "history" ? history : notif });
     request(session, "?" + params).then((data) => {
-      if (current) { setRole(data.role); setResult(data); }
-    }).catch((cause) => { if (current) setError(cause.message); });
+      if (current) {
+        setRole(data.role);
+        setResponse({ key: requestKey, data });
+      }
+    }).catch((cause) => {
+      if (current) setResponse({ key: requestKey, error: cause.message });
+    });
     return () => { current = false; };
-  }, [session, view, status, notif, history, page, revision]);
+  }, [session, params, requestKey]);
 
   const changeView = (next) => { setView(next); setPage(0); };
   return <>
