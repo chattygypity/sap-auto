@@ -1,0 +1,6 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "functions": { "api/iw29.js": { "maxDuration": 60 } },
+  "regions": ["sin1"]
+}
