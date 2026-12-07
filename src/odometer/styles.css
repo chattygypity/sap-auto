@@ -166,6 +166,7 @@ h2.with-icon > .odo-icon { color: var(--sap-brand-hover); }
 
 /* Desktop inline menu items vs Mobile overflow popover */
 .bar-menu-wrap { position: relative; display: flex; align-items: center; gap: .375rem; }
+.bar-menu-wrap:not(:has(.menu-item:not([hidden]))) { display: none; }
 .menu-toggle { display: none; }
 .menu-popover { display: flex; align-items: center; gap: .375rem; }
 .menu-danger { color: var(--sap-negative) !important; border-color: var(--sap-negative-border) !important; }

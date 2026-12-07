@@ -24,14 +24,14 @@ function useRows(session, query, revision, retain = false) {
     requestIw29(session, "?" + query).then((data) => {
       if (current) setResponse({ key, query, session, data });
     }).catch((cause) => {
-      if (current) setResponse({ key, session, error: cause.message });
+      if (current) setResponse({ key, query, session, error: cause.message, status: cause.status });
     });
     return () => { current = false; };
   }, [session, query, key]);
 
   const current = response?.key === key && response.session === session ? response : null;
   const previous = retain && response?.query === query && response.session === session ? response.data : undefined;
-  return { data: current ? current.data : previous, error: current?.error, loading: !current,
+  return { data: current ? current.data : previous, error: current?.error, status: current?.status, loading: !current,
     retry: () => setAttempt((old) => old + 1) };
 }
 
@@ -203,6 +203,7 @@ export default function Iw29({ session, revision, onRole, hidden }) {
   const [selected, setSelected] = useState(null);
   const [operation, setOperation] = useState(null);
   const [linkError, setLinkError] = useState("");
+  const [redirectingOdo, setRedirectingOdo] = useState(false);
   const trigger = useRef(null);
   const restoreFocus = useRef(false);
   const report = useRef(null);
@@ -215,6 +216,27 @@ export default function Iw29({ session, revision, onRole, hidden }) {
   const result = useRows(session, query, revision, Boolean(pipeline));
   const returnedRole = result.data?.role ?? access?.role;
   const returnedAdmin = result.data?.workflowAdmin ?? access?.workflowAdmin;
+  useEffect(() => {
+    if (result.status !== 403 || returnedRole) return;
+    let active = true;
+    setRedirectingOdo(true);
+    fetch("/api/odometer", {
+      method: "POST",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.access_token },
+      body: JSON.stringify({ action: "state", input: {} })
+    }).then((res) => {
+      if (!active) return;
+      if (res.ok) {
+        location.replace("/odometer/");
+      } else {
+        setRedirectingOdo(false);
+      }
+    }).catch(() => {
+      if (active) setRedirectingOdo(false);
+    });
+    return () => { active = false; };
+  }, [result.status, returnedRole, session.access_token]);
   useEffect(() => {
     if (result.data?.role) {
       const { role, workflowAdmin } = result.data;
@@ -323,7 +345,10 @@ export default function Iw29({ session, revision, onRole, hidden }) {
               }}>Reset filter</button>}
             </div>
           </form>}
-          <LoadState result={result} loading="Memuat data IW29…" />
+          {redirectingOdo ? <div className="load-state">
+            <p role="status">Mengalihkan ke PWA Odometer…</p>
+            <div className="loading-lines" aria-hidden="true"><span /><span /></div>
+          </div> : <LoadState result={result} loading="Memuat data IW29…" />}
           {linkError && <div className="load-state"><MessageStrip tone="negative" role="alert">{linkError}</MessageStrip></div>}
           {result.data && (result.data.rows.length === 0 ? <p className="empty">
             {view === "imports" ? "Belum ada file IW29 yang diimpor." : pipeline ? "Tidak ada notifikasi pada tahap dan cakupan ini." :

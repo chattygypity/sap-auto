@@ -310,6 +310,7 @@ async function refresh() {
 function renderLogin(message) {
   $('refresh').hidden = true;
   $('logout').hidden = !session;
+  $('sap-auto-link').hidden = true;
   $('mode').hidden = true;
   delete document.body.dataset.odoView;
   $('page-heading').hidden = true;
@@ -342,6 +343,7 @@ function render() {
   $('connection').textContent = online ? 'Terhubung' : pendingCount ? `Offline · ${pendingCount} antre` : 'Offline';
   $('refresh').hidden = false;
   $('logout').hidden = false;
+  $('sap-auto-link').hidden = !actor.admin || mode === 'driver';
   $('connection').dataset.state = online ? 'online' : 'offline';
   $('page-title').textContent = mode === 'admin' ? 'Panel Odometer' : 'Perjalanan saya';
   document.body.dataset.odoView = mode;

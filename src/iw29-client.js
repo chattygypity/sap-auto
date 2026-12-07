@@ -11,6 +11,6 @@ export async function requestIw29(session, path = "", body) {
     body: body ? JSON.stringify(body) : undefined
   });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.error ?? "Server IW29 belum bisa dihubungi.");
+  if (!response.ok) throw Object.assign(new Error(payload.error ?? "Server IW29 belum bisa dihubungi."), { status: response.status });
   return payload;
 }
