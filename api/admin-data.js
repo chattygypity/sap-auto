@@ -1,4 +1,5 @@
 import { authenticatedUser, checked, HttpError, respondError, serverContext, UUID } from "../server/iw29-http.js";
+import { adminSheetRefresh } from "../server/admin-sheet-refresh.js";
 
 const pageSize = 25;
 
@@ -18,6 +19,9 @@ export async function adminDataRequest(req, db, source) {
   const userId = await authenticatedUser(req, db, "Masuk untuk membuka Administrasi.");
   if (req.method === "POST") {
     const { action, kind, id, requestId, reason, demo } = req.body ?? {};
+    if (["sheetsPrepare", "sheetsPreview", "sheetsPublish"].includes(action)) {
+      return await adminSheetRefresh(db, source, userId, req.body);
+    }
     if ((action !== "archive" && action !== "restore") || typeof id !== "string" || !UUID.test(id)
         || typeof reason !== "string" || !reason.trim() || reason.trim().length > 250) {
       throw new HttpError(400, "Pilih data dan isi alasan maksimal 250 karakter.");

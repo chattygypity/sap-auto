@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { FioriIcon, MessageBox, MessageStrip, ObjectStatus } from "./FioriUI.jsx";
+import AdminReimport from "./AdminReimport.jsx";
 
 const entityLabels = { imports: "Batch IW29", trips: "Trip Odometer" };
 const tripStatuses = {
@@ -27,7 +28,8 @@ export async function requestAdminData(token, params, signal, data) {
     cache: "no-store", signal, ...(data && { method: "POST", body: JSON.stringify(data) })
   });
   const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.error ?? "Inventaris belum dapat dimuat.");
+  if (!response.ok) throw Object.assign(new Error(payload.error ?? "Permintaan Administrasi belum dapat dikonfirmasi."),
+    { status: response.status });
   return payload;
 }
 
@@ -92,12 +94,12 @@ function ArchiveList({ rows, kind, onRestore }) {
   </div>;
 }
 
-export default function AdminData({ session, onChange }) {
+export default function AdminData({ session, supabase, onChange, onOpenExport, onOpenReports }) {
   const [kind, setKind] = useState("imports");
   const [filters, setFilters] = useState({ from: "", to: "" });
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState("");
-  const [archiveView, setArchiveView] = useState(false);
+  const [view, setView] = useState("active");
   const [pending, setPending] = useState(null);
   const [reason, setReason] = useState("");
   const [confirmedDemo, setConfirmedDemo] = useState(false);
@@ -109,18 +111,20 @@ export default function AdminData({ session, onChange }) {
   const heading = useRef(null);
   const focusHeading = useRef(false);
   const token = session.access_token;
+  const archiveView = view === "archive";
   const query = new URLSearchParams(selected ? { kind, id: selected }
     : { kind, ...filters, page, ...(archiveView && { view: "archive" }) }).toString();
   const current = result?.query === query ? result : null;
 
   useEffect(() => {
+    if (view === "reimport") return;
     const controller = new AbortController();
     requestAdminData(token, query, controller.signal).then(
       data => { if (!controller.signal.aborted) setResult({ query, data }); },
       error => { if (!controller.signal.aborted) setResult({ query, error: error.message }); }
     );
     return () => controller.abort();
-  }, [query, token, retry]);
+  }, [query, token, retry, view]);
 
   useEffect(() => {
     if (focusHeading.current) heading.current?.focus();
@@ -143,9 +147,9 @@ export default function AdminData({ session, onChange }) {
     setRetry(value => value + 1);
   }
 
-  function changeView(archived) {
-    if (archived === archiveView && !selected) return;
-    setArchiveView(archived);
+  function changeView(next) {
+    if (next === view && !selected) return;
+    setView(next);
     setPage(0);
     select("");
   }
@@ -169,7 +173,7 @@ export default function AdminData({ session, onChange }) {
       setNotice(pending.action === "restore" || saved.restored
         ? label + " sudah dipulihkan." : label + " dipindahkan ke Arsip.");
       setPending(null);
-      changeView(true);
+      changeView("archive");
       setResult(null);
       setRetry(value => value + 1);
       onChange();
@@ -186,15 +190,19 @@ export default function AdminData({ session, onChange }) {
     <div className="fiori-page-header">
       <div className="page-width fiori-header-top">
         <div><h1 id="admin-data-title">Administrasi</h1>
-          <p className="page-subtitle">Inventaris dan arsip data IW29 serta Odometer</p>
+          <p className="page-subtitle">Pengelolaan data IW29, BBM, dan Odometer</p>
         </div>
       </div>
       <nav className="page-width report-tabs page-header-tabs" aria-label="Tampilan Administrasi">
-        <button type="button" aria-pressed={!archiveView} onClick={() => changeView(false)}>Data aktif</button>
-        <button type="button" aria-pressed={archiveView} onClick={() => changeView(true)}>Arsip</button>
+        <button type="button" aria-pressed={view === "active"} onClick={() => changeView("active")}>Data aktif</button>
+        <button type="button" aria-pressed={archiveView} onClick={() => changeView("archive")}>Arsip</button>
+        <button type="button" aria-pressed={view === "reimport"} onClick={() => changeView("reimport")}>Impor ulang</button>
       </nav>
     </div>
     <div className="page-width workspace-body">
+      {view === "reimport" ? <AdminReimport userId={session.user.id} supabase={supabase}
+        request={body => requestAdminData(token, null, undefined, body)}
+        onOpenExport={onOpenExport} onOpenReports={onOpenReports} /> : <>
       {notice && <MessageStrip tone="positive">{notice}</MessageStrip>}
       {!selected && <form className="panel admin-data-filters" onSubmit={search}>
         <label>Jenis data<select name="kind" defaultValue={kind}>
@@ -249,6 +257,7 @@ export default function AdminData({ session, onChange }) {
             </div>}
           </>)}
       </section>
+      </>}
     </div>
     <MessageBox open={Boolean(pending)} busy={saving} tone={archiving ? "critical" : "info"}
       title={archiving ? "Arsipkan data demo" : "Pulihkan data"}

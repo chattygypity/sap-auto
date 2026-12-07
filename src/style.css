@@ -572,6 +572,10 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .admin-data-confirm textarea { width: 100%; min-height: 4.5rem; }
 .admin-data-confirm .admin-data-checkbox { display: flex; align-items: flex-start; }
 .admin-data-confirm input[type="checkbox"] { margin-top: .1875rem; }
+.admin-sheet-upload { padding: 0; }
+.admin-sheet-summary { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; }
+.admin-sheet-table table { min-width: 43rem; }
+.admin-sheet-table caption { text-align: left; font-weight: 700; padding-block: .625rem; }
 
 /* IconTabBar */
 .report-tabs {

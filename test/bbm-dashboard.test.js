@@ -22,7 +22,9 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
         return "export function createClient() { return { auth: { onAuthStateChange(callback) {"
           + "queueMicrotask(() => callback('INITIAL_SESSION', { user: { id: localStorage.getItem('fixture-role'),"
           + "email: 'user@example.test' }, access_token: 'session-test' }));"
-          + "return { data: { subscription: { unsubscribe() {} } } }; } } }; }";
+          + "return { data: { subscription: { unsubscribe() {} } } }; } }, "
+          + "storage: { from(bucket) { return { uploadToSignedUrl(path, token, blob) {"
+          + "return window.testSignedUpload(bucket, path, token, blob); } }; } } }; }";
       }
     }],
     build: { write: false, minify: false }
@@ -52,7 +54,7 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
     units: [], trend: [], rows: [transaction],
     vehicles: [{ plate: trip.plate, count: 1, liters: 3.5, cost: 43000, primaryFuel: "Solar", dept: "Operasi", unit: "Sarana" }] };
 
-  async function render(role, run, search = "") {
+  async function render(role, run, search = "", dataAdmin = role === "data-admin") {
     const dom = new JSDOM('<div id="app"></div>', { url: "https://test.example/" + search, runScripts: "outside-only" });
     const { window } = dom;
     const errors = [];
@@ -62,6 +64,11 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
     const pipelineQueries = [];
     let staleCsv = false;
     let archive = null;
+    let sheetUploaded = false;
+    let sheetPreviewed = false;
+    let sheetPublished = false;
+    const sheetDraft = "00000000-0000-4000-8000-000000000051";
+    const oldSheet = "00000000-0000-4000-8000-000000000052";
     const poolDriver = "00000000-0000-4000-8000-000000000011";
     let workflow = { requestType: null, realized: false, drivers: [{ id: poolDriver, name: trip.driver }],
       vehicles: [{ id: trip.vehicleId, plate: trip.plate }] };
@@ -72,6 +79,14 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
     window.URL.createObjectURL = () => "blob:csv-fixture";
     window.URL.revokeObjectURL = () => {};
     window.HTMLAnchorElement.prototype.click = function () { downloads.push(this.download); };
+    window.testSignedUpload = async (bucket, path, token, blob) => {
+      assert.equal(bucket, "bbm-snapshot-private");
+      assert.equal(path, sheetDraft + ".json");
+      assert.equal(token, "signed-test");
+      assert.equal(blob.type, "application/json");
+      sheetUploaded = true;
+      return {};
+    };
     window.fetch = async (path, options) => {
       const request = new URL(path, window.location.href);
       const query = request.searchParams;
@@ -79,6 +94,24 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
         assert.equal(options.headers.Authorization, "Bearer session-test");
         if (options.method === "POST") {
           const action = JSON.parse(options.body);
+          if (action.action === "sheetsPrepare") {
+            assert.ok(action.size > 0);
+            return Response.json({ id: sheetDraft, path: sheetDraft + ".json", token: "signed-test" });
+          }
+          if (action.action === "sheetsPreview" || action.action === "sheetsPublish") {
+            assert.equal(action.id, sheetDraft);
+            assert.equal(sheetUploaded, true);
+            if (action.action === "sheetsPublish") {
+              assert.equal(sheetPreviewed, true);
+              assert.equal(action.currentId, oldSheet);
+              assert.equal(action.overlap, 1);
+              sheetPublished = true;
+            }
+            sheetPreviewed = true;
+            return Response.json({ id: sheetDraft, capturedAt: "2026-12-07T04:00:00Z", rows: 2, currentId: oldSheet,
+              currentCapturedAt: "2026-12-06T04:00:00Z", currentRows: 1, active: sheetPublished, overlap: 1,
+              periods: [{ period: "2026-12", incoming: [2, "22", "200000"], current: [1, "10", "100000"] }] });
+          }
           if (action.action === "archive") {
             assert.equal(action.id, trip.id);
             assert.equal(action.demo, true);
@@ -95,8 +128,8 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
           }
           return Response.json({ archiveId: archive.archiveId, restored: Boolean(archive.restoredAt) });
         }
-        if (!query.has("kind")) return Response.json({ allowed: role === "data-admin" });
-        assert.equal(role, "data-admin");
+        if (!query.has("kind")) return Response.json({ allowed: dataAdmin });
+        assert.equal(dataAdmin, true);
         if (query.get("view") === "archive") return Response.json({ rows: archive ? [archive] : [], more: false });
         const target = query.get("kind") === "trips"
           ? { id: trip.id, label: trip.driver, day: "2026-12-06", status: "VERIFIED", plate: trip.plate }
@@ -362,5 +395,36 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
     confirm.click();
     await until(() => window.document.querySelector(".admin-data-panel table")?.textContent.includes("Dipulihkan"));
     assert.match(window.document.querySelector(".admin-data-panel").textContent, /Pulihkan bukti/);
+
+    button("Impor ulang").click();
+    await until(() => button("Periksa snapshot"));
+    assert.equal(button("Buka Ekspor SAP"), undefined);
+    assert.equal(button("Aktifkan salinan"), undefined);
+    const file = window.document.querySelector("#reimport-sheets + p + form input");
+    Object.defineProperty(file, "files", {
+      value: [new window.File(['{"catalog":{}}'], "uji.json", { type: "application/json" })]
+    });
+    file.dispatchEvent(new window.Event("change", { bubbles: true }));
+    await until(() => !button("Periksa snapshot").disabled);
+    button("Periksa snapshot").click();
+    await until(() => button("Aktifkan salinan"));
+    assert.match(window.document.querySelector(".admin-sheet-table").textContent, /Rekonsiliasi per bulan/);
+    assert.match(window.document.querySelector('[aria-labelledby="reimport-sheets"]').textContent, /Benturan dengan Supabase/);
+    button("Aktifkan salinan").click();
+    await until(() => button("Aktifkan"));
+    button("Aktifkan").click();
+    await until(() => window.document.body.textContent.includes("Snapshot ini aktif di laporan BBM."));
+    assert.equal(window.localStorage.getItem("bbm:pending-sheet-snapshot:data-admin"), null);
   });
+
+  await render("reviewer", async (window, button, until) => {
+    await until(() => button("Administrasi"));
+    button("Administrasi").click();
+    await until(() => button("Impor ulang"));
+    button("Impor ulang").click();
+    await until(() => button("Buka Ekspor SAP"));
+    button("Buka Ekspor SAP").click();
+    await until(() => button("Ekspor SAP").getAttribute("aria-current") === "page");
+    assert.equal(window.document.querySelector(".export-page").hidden, false);
+  }, "", true);
 });

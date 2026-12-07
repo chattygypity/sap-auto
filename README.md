@@ -46,6 +46,20 @@ Cocokkan ID batch atau trip dengan catatan pengujian. Klik **Arsipkan data demo*
 
 Buka **Arsip** dan klik **Pulihkan** untuk mengembalikan data ke daftar aktif. Arsip menyimpan alasan, waktu, dan pelaksana setiap aksi. XLSX dan foto berada di Storage privat. Tanda terima ekspor batch tetap dapat dibuka dari riwayat job. Untuk XLSX identik yang sudah diarsipkan, gunakan **Pulihkan** pada batch yang sesuai. Jika data pengganti memakai kunci versi yang sama, pemulihan ditolak dan arsip tetap tersedia.
 
+### Impor ulang dan rekonsiliasi
+
+Terapkan migrasi `20261207160254_admin_sheet_refresh.sql` untuk mengaktifkan penyegaran salinan Sheets dari **Administrasi → Impor ulang**.
+
+- Dari **Buka Ekspor SAP**, Reviewer meminta ekspor IW29 lewat Pendamping Windows atau mengunggah XLSX asli. Gunakan tanda terima untuk memeriksa jumlah kandidat, revisi, dan baris identik.
+- Untuk **Segarkan salinan Google Sheets**, ambil snapshot JSON pada PC yang sudah terhubung ke workbook BBM. Dari folder SAP-AUTO Portable, jalankan:
+
+  ```powershell
+  $snapshotPath = ".\bbm-snapshot-$(Get-Date -Format yyyyMMdd-HHmmss).json"
+  .\runtime\python\python.exe -B .\sap_bbm_snapshot.py $snapshotPath
+  ```
+
+- Pilih JSON, tekan **Periksa snapshot**, dan bandingkan jumlah transaksi, liter, dan rupiah per bulan dengan salinan aktif. Tinjau benturan nomor notifikasi atau order dengan realisasi pilot. Tekan **Aktifkan salinan** setelah pemeriksaan. Jika salinan aktif atau jumlah benturan berubah, periksa ulang sebelum mencoba lagi. Simpan file snapshot di lokasi terbatas.
+
 ## PWA Odometer
 
 Buka **Odometer** atau halaman `/odometer/` pada deployment SAP-AUTO. Aplikasi HTTPS dapat dipasang dari menu browser ponsel. Driver yang sudah pernah masuk dan membuka penugasan dapat mengambil foto awal dan akhir saat offline. Foto menunggu di IndexedDB dan dikirim dalam urutan pengambilan saat aplikasi kembali terhubung dengan akun yang sama. Data situs yang dihapus dari browser ikut menghapus antrean lokal.
