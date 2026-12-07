@@ -49,7 +49,8 @@ test("operasi BBM tetap di IW29 dan halaman laporan mencocokkan filter CSV", asy
   const report = { summary, capturedAt: "2026-12-05T13:00:00Z", departmentsAvailable: ["Operasi"],
     fuelsAvailable: ["Solar"], categoriesAvailable: ["Dinas"], more: false,
     departments: [{ name: "Operasi", ...summary, dinas: 3.5, pribadi: 0, pertamax: 0, dexlite: 0 }],
-    units: [], trend: [], rows: [transaction] };
+    units: [], trend: [], rows: [transaction],
+    vehicles: [{ plate: trip.plate, count: 1, liters: 3.5, cost: 43000, primaryFuel: "Solar", dept: "Operasi", unit: "Sarana" }] };
 
   async function render(role, run, search = "") {
     const dom = new JSDOM('<div id="app"></div>', { url: "https://test.example/" + search, runScripts: "outside-only" });
@@ -134,6 +135,11 @@ test("operasi BBM tetap di IW29 dan halaman laporan mencocokkan filter CSV", asy
   }
 
   await render("reviewer", async (window, button, until, logs) => {
+    assert.equal(button("Dashboard").getAttribute("aria-current"), "page");
+    await until(() => window.document.querySelector(".dash-kpi-grid") && window.document.querySelector(".dash-vehicles-card"));
+    assert.match(window.document.querySelector(".dash-vehicles-card").textContent, /DD 01/);
+    const dashRequests = logs.requests.length;
+    button("IW29").click();
     await until(() => window.document.querySelector(".pipeline-table"));
     assert.equal(button("Pipeline").getAttribute("aria-pressed"), "true");
     assert.equal(window.document.querySelector('.pipeline-stage-controls button[aria-pressed=true] .pipeline-count').textContent, "65");
@@ -148,7 +154,7 @@ test("operasi BBM tetap di IW29 dan halaman laporan mencocokkan filter CSV", asy
     assert.equal(type.value, "");
     assert.equal(window.document.activeElement.id, "operation-title");
     assert.equal(button("IW29").getAttribute("aria-current"), "page");
-    assert.equal(logs.requests.length, 0);
+    assert.equal(logs.requests.length, dashRequests);
     type.value = "POOL";
     type.dispatchEvent(new window.Event("change", { bubbles: true }));
     await until(() => button("Tugaskan driver dan kendaraan"));
@@ -251,6 +257,9 @@ test("operasi BBM tetap di IW29 dan halaman laporan mencocokkan filter CSV", asy
   });
 
   await render("operator", async (window, button, until) => {
+    assert.equal(button("Dashboard").getAttribute("aria-current"), "page");
+    button("IW29").click();
+    await until(() => button("Input penyaluran manual"));
     assert.equal(button("Pipeline"), undefined);
     assert.equal(window.document.querySelector('[aria-label="Proses notifikasi 00000042"]'), null);
     button("Input penyaluran manual").click();

@@ -1342,8 +1342,306 @@ body:has(.bbm-operation[open]), body:has(.fiori-messagebox[open]) { overflow: hi
 .bbm-odo-reference summary { cursor: pointer; white-space: nowrap; color: var(--sap-brand-hover); font-weight: 700; font-size: .8125rem; }
 .bbm-odo-reference p { margin: .25rem 0 0; font-size: .75rem; }
 
+/* ─── SAP Fiori Overview Page: Dashboard Infographics ─── */
+.dash-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1rem;
+}
+.dash-kpi-card {
+  display: grid;
+  gap: .5rem;
+  align-content: space-between;
+  background: var(--sap-surface);
+  border: 1px solid var(--sap-border);
+  border-radius: var(--radius-panel);
+  padding: 1.125rem 1.25rem;
+  box-shadow: var(--shadow-card);
+}
+.dash-kpi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+}
+.dash-kpi-head dt {
+  margin: 0;
+  font-size: .8125rem;
+  font-weight: 700;
+  color: var(--sap-text-secondary);
+}
+.dash-kpi-card .bbm-metric-icon {
+  grid-column: auto;
+  grid-row: auto;
+  width: 2.25rem;
+  height: 2.25rem;
+}
+.bbm-metric-icon.metric-bar { color: #5b3cc4; background: #f2edff; }
+.dash-kpi-value {
+  font-size: 1.625rem;
+  font-weight: 700;
+  letter-spacing: -.015em;
+  line-height: 1.18;
+  color: var(--sap-text-primary);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.dash-kpi-value span { font-size: .9375rem; font-weight: 700; color: var(--sap-text-secondary); }
+.dash-kpi-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .375rem .5rem;
+}
+.dash-kpi-sub { font-size: .75rem; color: var(--sap-text-secondary); font-variant-numeric: tabular-nums; }
+
+.dash-delta {
+  display: inline-flex;
+  align-items: center;
+  padding: .125rem .4375rem;
+  border-radius: var(--radius-tag);
+  font-size: .75rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  border: 1px solid var(--sap-neutral-border);
+  background: var(--sap-neutral-bg);
+  color: var(--sap-neutral);
+}
+.dash-delta.tone-positive { color: var(--sap-positive); background: var(--sap-positive-bg); border-color: var(--sap-positive-border); }
+.dash-delta.tone-critical { color: var(--sap-critical); background: var(--sap-critical-bg); border-color: var(--sap-critical-border); }
+
+.dash-viz-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: stretch;
+}
+.dash-top-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  align-items: start;
+}
+.dash-card {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+}
+.dash-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: .625rem 1rem;
+}
+.dash-card-sub { margin: .25rem 0 0; font-size: .8125rem; color: var(--sap-text-secondary); }
+.dash-card-footer {
+  margin-top: auto;
+  padding-top: .75rem;
+  border-top: 1px solid var(--sap-border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+}
+.dash-drill-link { margin-inline-start: auto; }
+
+/* Legend & Swatches */
+.dash-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem 1rem;
+  font-size: .8125rem;
+  color: var(--sap-text-secondary);
+}
+.dash-legend span, .dash-comp-name {
+  display: inline-flex;
+  align-items: center;
+  gap: .375rem;
+}
+.swatch {
+  display: inline-block;
+  width: .625rem;
+  height: .625rem;
+  border-radius: 2px;
+  flex: none;
+}
+.swatch.c-pertamax { background: #0070f2; }
+.swatch.c-dexlite { background: #0e8a7a; }
+.swatch.c-other { background: #d97706; }
+
+/* Interactive SVG Trend Chart */
+.dash-chart-scroll { overflow-x: auto; }
+.dash-svg-chart {
+  display: block;
+  width: 100%;
+  min-width: 30rem;
+  height: auto;
+}
+.chart-grid { stroke: var(--sap-border); stroke-dasharray: 3 3; stroke-width: 1; }
+.chart-axis { stroke: var(--sap-border-strong); stroke-width: 1; }
+.chart-tick { fill: var(--sap-text-secondary); font-size: 11px; font-family: var(--font-sans); font-variant-numeric: tabular-nums; }
+.chart-xlabel { fill: var(--sap-text-secondary); font-size: 11px; font-weight: 400; font-family: var(--font-sans); }
+.chart-xlabel.is-selected { fill: var(--sap-brand-hover); font-weight: 700; }
+.chart-bar-group { cursor: pointer; outline: none; }
+.chart-bar-group:focus-visible .chart-hit-bg { stroke: var(--sap-focus); stroke-width: 1.5; fill: var(--sap-selected-bg); }
+.chart-hit-bg { fill: transparent; transition: fill var(--dur-fast) var(--ease-fiori); }
+.chart-hit-bg.is-selected { fill: rgba(0, 112, 242, .05); }
+.chart-hit-bg.is-active { fill: rgba(0, 112, 242, .1); }
+.bar-pertamax { fill: #0070f2; }
+.bar-dexlite { fill: #0e8a7a; }
+.bar-other { fill: #d97706; }
+.chart-guide { stroke: var(--sap-brand); stroke-dasharray: 3 3; stroke-opacity: .45; }
+.chart-dot { fill: #ffffff; stroke: #0070f2; stroke-width: 2; transition: r var(--dur-fast) var(--ease-fiori); }
+.chart-dot.is-selected, .chart-dot.is-active { fill: #0070f2; stroke: #ffffff; stroke-width: 2.5; }
+
+.dash-chart-inspector {
+  display: grid;
+  gap: .375rem;
+  padding: .75rem .875rem;
+  border: 1px solid var(--sap-border);
+  border-radius: var(--radius-control);
+  background: var(--sap-surface-subtle);
+}
+.dash-inspector-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem .75rem;
+  font-size: .8125rem;
+  color: var(--sap-text-secondary);
+}
+.dash-inspector-head strong { color: var(--sap-text-primary); font-size: .875rem; }
+.dash-inspector-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .375rem 1.125rem;
+  font-size: .8125rem;
+  color: var(--sap-text-secondary);
+}
+.dash-inspector-metrics strong { color: var(--sap-text-primary); }
+
+/* Donut Composition Card */
+.dash-donut-wrap { display: grid; place-items: center; }
+.dash-donut { width: 10.5rem; height: 10.5rem; }
+.donut-total { font-size: 16px; font-weight: 700; fill: var(--sap-text-primary); font-family: var(--font-sans); font-variant-numeric: tabular-nums; }
+.donut-sub { font-size: 11px; fill: var(--sap-text-secondary); font-family: var(--font-sans); }
+.dash-comp-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: .625rem;
+}
+.dash-comp-list li { display: grid; gap: .25rem; }
+.dash-comp-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; font-size: .8125rem; }
+.dash-comp-list small { color: var(--sap-text-secondary); font-size: .75rem; }
+
+/* Ranking Bars (Top-Spending Dept, Unit, Vehicle) */
+.dash-bar-track {
+  width: 100%;
+  height: .5rem;
+  border-radius: 999px;
+  background: var(--sap-neutral-bg);
+  overflow: hidden;
+}
+.dash-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--sap-brand);
+  transition: width var(--dur-base) var(--ease-fiori);
+}
+.dash-bar-fill.is-teal { background: #0e8a7a; }
+.dash-bar-fill.is-amber { background: #d97706; }
+
+.dash-rank-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: .625rem;
+}
+.dash-rank-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: .625rem;
+  width: 100%;
+  padding: .625rem .75rem;
+  border: 1px solid var(--sap-border);
+  border-radius: var(--radius-control);
+  background: var(--sap-surface);
+  text-align: start;
+  white-space: normal;
+  min-height: auto;
+}
+button.dash-rank-row.is-clickable {
+  font-weight: 400;
+  color: inherit;
+}
+button.dash-rank-row.is-clickable:hover {
+  border-color: var(--sap-brand);
+  background: var(--sap-selected-bg);
+}
+.dash-rank-num {
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  background: var(--sap-neutral-bg);
+  color: var(--sap-text-secondary);
+  font-size: .75rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+  margin-top: .0625rem;
+}
+.dash-rank-num.is-top {
+  background: var(--sap-selected-bg);
+  border: 1px solid var(--sap-selected-border);
+  color: var(--sap-brand-hover);
+}
+.dash-rank-main { display: grid; gap: .3125rem; min-width: 0; }
+.dash-rank-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .25rem .75rem;
+}
+.dash-rank-name { font-size: .875rem; color: var(--sap-text-primary); overflow-wrap: anywhere; }
+.dash-rank-val { font-size: .875rem; color: var(--sap-text-primary); white-space: nowrap; }
+.dash-rank-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .25rem .625rem;
+  font-size: .75rem;
+  color: var(--sap-text-secondary);
+}
+.dash-rank-deltas { display: inline-flex; flex-wrap: wrap; gap: .3125rem; }
+
+.dash-vehicle-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .75rem;
+}
+.dash-vehicle-id { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem; }
+.dash-vehicle-org { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 14rem; }
+
+.dash-skeleton-grid { display: grid; gap: 1rem; }
+.dash-skeleton-card { min-height: 7.5rem; }
+.dash-skeleton-chart { min-height: 14rem; }
+.dash-empty-card { display: grid; justify-items: start; gap: .5rem; }
+
 /* ─── Responsive Breakpoints ─── */
 @media (max-width: 68rem) {
+  .dash-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dash-viz-row { grid-template-columns: minmax(0, 1fr); }
   .pipeline-stage-controls { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .bbm-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .bbm-filters button { justify-self: start; }
@@ -1351,6 +1649,7 @@ body:has(.bbm-operation[open]), body:has(.fiori-messagebox[open]) { overflow: hi
 }
 
 @media (max-width: 60rem) {
+  .dash-top-row, .dash-vehicle-grid { grid-template-columns: minmax(0, 1fr); }
   .detail-column { display: none; }
   .has-detail .iw29-content { display: block; }
   .has-detail .iw29-report, .has-detail .pipeline-stages { display: none; }
@@ -1378,6 +1677,7 @@ body:has(.bbm-operation[open]), body:has(.fiori-messagebox[open]) { overflow: hi
 }
 
 @media (max-width: 37.5rem) {
+  .dash-kpi-grid { grid-template-columns: minmax(0, 1fr); }
   h1 { font-size: 1.375rem; }
   button, input, select { min-height: 2.75rem; }
   input, select, textarea { font-size: 1rem; }

@@ -194,16 +194,28 @@ function ReportTable({ view, report, lane, page, setPage }) {
   </>;
 }
 
-export default function Bbm({ session }) {
+export default function Bbm({ session, initialContext }) {
   const [master, setMaster] = useState(null);
   const [masterAttempt, setMasterAttempt] = useState(0);
-  const [lane, setLane] = useState("sheets");
-  const [view, setView] = useState("departments");
-  const [applied, setApplied] = useState({});
+  const [lane, setLane] = useState(initialContext?.lane ?? "sheets");
+  const [view, setView] = useState(initialContext?.view ?? "departments");
+  const [applied, setApplied] = useState(() => (initialContext?.lane && initialContext?.filters?.month
+    ? { [initialContext.lane]: initialContext.filters } : {}));
   const [page, setPage] = useState(0);
   const [current, setCurrent] = useState(null);
   const [download, setDownload] = useState(null);
   const [nonce, setNonce] = useState(0);
+
+  useEffect(() => {
+    if (!initialContext?.key) return;
+    if (initialContext.lane) setLane(initialContext.lane);
+    if (initialContext.view) setView(initialContext.view);
+    if (initialContext.lane && initialContext.filters?.month) {
+      setApplied((old) => ({ ...old, [initialContext.lane]: initialContext.filters }));
+    }
+    setCurrent(null);
+    setPage(0);
+  }, [initialContext?.key]);
 
   const defaultMonth = master?.today ? monthFor(lane, master) : "";
   const filters = applied[lane] ?? emptyFilters(defaultMonth);
@@ -324,7 +336,7 @@ export default function Bbm({ session }) {
       {report?.overlap > 0 && <MessageStrip tone="critical" role="alert" title="Potensi duplikasi data pilot">
         {report.overlap} transaksi pilot berbagi notifikasi atau order dengan salinan terbaru. Periksa sebelum rekonsiliasi.
       </MessageStrip>}
-      {filters.month && <ReportFilters key={lane} initial={filters}
+      {filters.month && <ReportFilters key={lane + ":" + (initialContext?.key ?? "")} initial={filters}
         defaultMonth={defaultMonth || filters.month} options={options} onApply={applyFilters} />}
       {report && <Metrics report={report} month={filters.month} />}
 

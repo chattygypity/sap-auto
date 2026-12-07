@@ -7,6 +7,69 @@ const DAY_WITA = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Makassar", y
 const PAGE = 50;
 const CSV_LIMIT = 5000;
 const validDay = (day) => DAY.test(day) && Number.isFinite(Date.parse(day)) && new Date(day).toISOString().slice(0, 10) === day;
+
+function nextMonthStart(month) {
+  const [y, m] = month.split("-").map(Number);
+  return m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, "0")}-01`;
+}
+
+async function aggregateTopVehicles(db, source, lane, month, filters) {
+  if (typeof db?.from !== "function") return [];
+  const start = month + "-01";
+  const end = nextMonthStart(month);
+  let query;
+  if (lane === "sheets") {
+    const current = checked(await db.from("bbm_sheet_current").select("sync_id").eq("source", source).maybeSingle());
+    if (!current?.sync_id) return [];
+    query = db.from("bbm_sheet_rows")
+      .select("plate,liters,cost,fuel,dept,unit")
+      .eq("sync_id", current.sync_id)
+      .gte("day", start)
+      .lt("day", end);
+  } else {
+    query = db.from("bbm_realizations")
+      .select("plate,liters,cost,fuel,dept,unit")
+      .eq("source", source)
+      .gte("day", start)
+      .lt("day", end);
+  }
+  if (filters.dept) query = query.eq("dept", filters.dept);
+  if (filters.fuel) query = query.eq("fuel", filters.fuel);
+  if (filters.category) query = query.eq("category", filters.category);
+  const rows = checked(await query.range(0, CSV_LIMIT - 1)) ?? [];
+  const map = new Map();
+  for (const row of rows) {
+    const plate = (row.plate ?? "").trim() || "Tanpa kendaraan";
+    let entry = map.get(plate);
+    if (!entry) {
+      entry = { plate, count: 0, liters: 0, cost: 0, fuels: new Map(), dept: row.dept || "", unit: row.unit || "" };
+      map.set(plate, entry);
+    }
+    const liters = Number(row.liters) || 0;
+    const cost = Number(row.cost) || 0;
+    entry.count += 1;
+    entry.liters += liters;
+    entry.cost += cost;
+    if (row.fuel) entry.fuels.set(row.fuel, (entry.fuels.get(row.fuel) ?? 0) + liters);
+    if (!entry.dept && row.dept) entry.dept = row.dept;
+    if (!entry.unit && row.unit) entry.unit = row.unit;
+  }
+  return Array.from(map.values())
+    .map(({ fuels, liters, cost, ...rest }) => {
+      let primaryFuel = "";
+      let maxFuel = -1;
+      for (const [fuel, qty] of fuels.entries()) {
+        if (qty > maxFuel) { maxFuel = qty; primaryFuel = fuel; }
+      }
+      return {
+        ...rest,
+        liters: Math.round(liters * 1e6) / 1e6,
+        cost: Math.round(cost),
+        primaryFuel
+      };
+    })
+    .sort((a, b) => b.cost - a.cost || b.liters - a.liters || a.plate.localeCompare(b.plate));
+}
 const columns = [
   ["day", "Tanggal"], ["notif", "No Notif"], ["sap_order", "No Order"], ["unit", "Unit Kerja"],
   ["dept", "Departemen"], ["category", "Kategori"], ["fuel", "Jenis BBM"], ["liters", "Liter"],
@@ -92,7 +155,10 @@ export async function getReport(req, res, db, source, role, userId, workflowAdmi
     res.setHeader("Content-Disposition", 'attachment; filename="bbm-' + lane + '-' + month + '.csv"');
     return res.status(200).send("\uFEFF" + lines.join("\r\n"));
   }
-  return res.status(200).json({ ...result, month, more: (+page + 1) * PAGE < result.summary.count });
+  const vehicles = search.get("include") === "vehicles"
+    ? await aggregateTopVehicles(db, source, lane, month, filters)
+    : undefined;
+  return res.status(200).json({ ...result, ...(vehicles && { vehicles }), month, more: (+page + 1) * PAGE < result.summary.count });
 }
 
 function postValues(input) {

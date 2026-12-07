@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { supabase } from "./supabase.js";
+import DashboardPage from "./Dashboard.jsx";
 import ExportPage from "./ExportPage.jsx";
 import Bbm from "./Bbm.jsx";
 import Iw29 from "./Iw29.jsx";
@@ -57,7 +58,7 @@ function Login() {
   </section>;
 }
 
-const moduleLabels = { iw29: "IW29", export: "Ekspor SAP", bbm: "Laporan BBM" };
+const moduleLabels = { dashboard: "Dashboard", iw29: "IW29", export: "Ekspor SAP", bbm: "Laporan BBM" };
 const roleNames = { reviewer: "Reviewer", operator: "Operator" };
 
 function UserMenu({ session, role, workflowAdmin }) {
@@ -140,13 +141,15 @@ function AppHeader({ session, role, workflowAdmin, section, onNavigate }) {
 }
 
 function Dashboard({ session }) {
-  const [section, setSection] = useState("iw29");
+  const hasNotifLink = /^\d{6,20}$/.test(new URLSearchParams(location.search).get("notif") ?? "");
+  const [section, setSection] = useState(hasNotifLink ? "iw29" : "dashboard");
   const [revision, setRevision] = useState(0);
   const [accessInfo, setAccessInfo] = useState({ role: "", workflowAdmin: false });
+  const [bbmContext, setBbmContext] = useState(null);
   const main = useRef(null);
   const moveFocus = useRef(false);
   const { role, workflowAdmin } = accessInfo;
-  const activeSection = section === "export" && role !== "reviewer" ? "iw29" : section;
+  const activeSection = section === "export" && role !== "reviewer" ? "dashboard" : section;
 
   useEffect(() => {
     document.title = moduleLabels[activeSection] + " · SAP-AUTO";
@@ -163,6 +166,12 @@ function Dashboard({ session }) {
     setSection(next);
   }
 
+  const openBbm = useCallback((context) => {
+    setBbmContext({ ...context, key: Date.now() + ":" + Math.random() });
+    moveFocus.current = true;
+    setSection("bbm");
+  }, []);
+
   const handleRole = useCallback((nextRole, nextAdmin = false) => {
     setAccessInfo((old) => (old.role === nextRole && old.workflowAdmin === nextAdmin
       ? old : { role: nextRole, workflowAdmin: Boolean(nextAdmin) }));
@@ -172,10 +181,11 @@ function Dashboard({ session }) {
   return <>
     <AppHeader session={session} role={role} workflowAdmin={workflowAdmin} section={activeSection} onNavigate={navigate} />
     <main ref={main} tabIndex={-1} className="app-main">
+      {activeSection === "dashboard" && <DashboardPage session={session} ready={Boolean(role)} onOpenBbm={openBbm} />}
       <Iw29 session={session} revision={revision} onRole={handleRole} hidden={activeSection !== "iw29"} />
       {role === "reviewer" && <ExportPage hidden={activeSection !== "export"} session={session}
         supabase={supabase} onImport={refreshIw29} />}
-      {activeSection === "bbm" && <Bbm session={session} />}
+      {activeSection === "bbm" && <Bbm session={session} initialContext={bbmContext} />}
     </main>
   </>;
 }

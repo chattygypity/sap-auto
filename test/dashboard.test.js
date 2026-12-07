@@ -49,6 +49,10 @@ test("membuka revisi IW29 dan mengembalikan filter, halaman, serta fokus kandida
   window.localStorage.setItem("iw29:pending:reviewer", JSON.stringify({ uploadId: "pending-id", name: receipt.file_name }));
   window.fetch = async (path, options) => {
     const request = new URL(path, window.location.href);
+    if (request.pathname === "/api/bbm") {
+      return new Response(JSON.stringify({ today: "2026-12-05", catalog: {}, summary: { count: 0, liters: 0, cost: 0 },
+        departments: [], units: [], trend: [], rows: [], vehicles: [] }));
+    }
     if (request.pathname === "/api/pendamping") {
       const base = { device_id: "pc", selected_on: "2026-12-05", updated_at: "2026-12-05T13:00:00Z" };
       return new Response(JSON.stringify({ devices: [{ id: "pc", label: "PC Uji", last_seen_at: null }], jobs: [
@@ -91,10 +95,12 @@ test("membuka revisi IW29 dan mengembalikan filter, halaman, serta fokus kandida
     window.eval(code);
     const firstPage = currentQuery("candidates");
     await until(() => pending.has(firstPage));
-    const staleCandidates = pending.get(firstPage);
     assert.ok(bodyText().includes("Memuat data IW29"));
+    const staleCandidates = pending.get(firstPage);
 
     button("Riwayat impor").click();
+    await until(() => button("IW29"));
+    button("IW29").click();
     await until(() => bodyText().includes("IW29_sintetis.xlsx"));
     staleCandidates(reply([oldRow]));
     assert.equal(button("990000610001"), undefined);
