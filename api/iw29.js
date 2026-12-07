@@ -1,4 +1,4 @@
-import { caller, checked, HttpError, prepareImport, processUpload, RECEIPT, respondError, serverContext } from "../server/iw29-http.js";
+import { caller, checked, HttpError, prepareImport, processUpload, RECEIPT, respondError, serverContext, UUID } from "../server/iw29-http.js";
 
 const PAGE_SIZE = 30;
 const SNAPSHOT = "snapshot_key,exported_at,row_number,notif,valid_notif,status,indication,reason,data";
@@ -9,8 +9,13 @@ async function list(db, source, params, role) {
   if (!/^\d{1,5}$/.test(pageText)) throw new HttpError(400, "Halaman tidak valid.");
   const offset = Number(pageText) * PAGE_SIZE;
   if (view === "imports") {
-    const rows = checked(await db.from("iw29_imports").select(RECEIPT).eq("source", source)
-      .order("imported_at", { ascending: false }).order("id").range(offset, offset + PAGE_SIZE));
+    const query = db.from("iw29_imports").select(RECEIPT).eq("source", source);
+    const receipt = params.get("receipt");
+    if (receipt !== null) {
+      if (!UUID.test(receipt)) throw new HttpError(400, "ID tanda terima tidak valid.");
+      query.eq("id", receipt);
+    }
+    const rows = checked(await query.order("imported_at", { ascending: false }).order("id").range(offset, offset + PAGE_SIZE));
     return { rows: rows.slice(0, PAGE_SIZE), more: rows.length > PAGE_SIZE, role };
   }
   if (view === "history") {

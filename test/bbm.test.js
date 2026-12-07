@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
+import { getReport } from "../api/bbm.js";
 
 const dir = new URL("../supabase/migrations/", import.meta.url);
 const source = "fixture";
@@ -74,6 +75,47 @@ test("salinan lengkap, laporan historis, penyaluran pilot, dan pelengkapan SAP",
     const pilot = await report("pilot");
     assert.deepEqual(pilot.summary,{count:2,liters:4.5,cost:55553});
     assert.deepEqual((await report("sheets")).summary,old.summary);
+    for (const lane of ["sheets", "pilot"]) {
+      const rpc = async (fn, args) => {
+        const params = [args.p_source, args.p_month, args.p_dept, args.p_fuel, args.p_category, args.p_offset, args.p_limit];
+        assert.equal(fn, args.p_lane ? "bbm_report" : "bbm_pilot_report");
+        const reply = args.p_lane
+          ? await db.query("select public.bbm_report($1,$2,$3,$4,$5,$6,$7,$8) result",
+            [params[0], args.p_lane, ...params.slice(1)])
+          : await db.query("select public.bbm_pilot_report($1,$2,$3,$4,$5,$6,$7) result", params);
+        return { data: reply.rows[0].result };
+      };
+      async function read(extra = "") {
+        const headers = new Map();
+        const res = {
+          setHeader: (name, value) => headers.set(name, value),
+          status(code) { assert.equal(code, 200); return this; },
+          json: (body) => ({ body, headers }),
+          send: (body) => ({ body, headers })
+        };
+        return getReport({ url: "/api/bbm?lane=" + lane + "&month=2026-11&dept=Operasi&fuel=Solar&category=Dinas" + extra },
+          res, { rpc }, source, "reviewer");
+      }
+      const filtered = await read();
+      const csv = await read("&format=csv");
+      const details = filtered.body.rows.find((value) => value.id === live.id);
+      if (lane === "pilot") {
+        assert.equal(details.odo_start, 20);
+        assert.equal(details.odo_end, 25);
+        assert.equal(details.odo_trip_id, null);
+      } else assert.ok(filtered.body.rows.every((value) => !Object.hasOwn(value, "odo_start")));
+      const [header, ...data] = csv.body.trimStart().split("\r\n");
+      assert.match(header, /"Liter","Biaya Rp"/);
+      assert.equal(data.length, filtered.body.summary.count);
+      const totals = data.reduce((result, line) => {
+        const columns = line.split(",").map((field) => field.slice(1, -1));
+        assert.match(columns[1], /^'000000\d+$/);
+        return { count: result.count + 1, liters: result.liters + Number(columns[7]), cost: result.cost + Number(columns[8]) };
+      }, { count: 0, liters: 0, cost: 0 });
+      assert.deepEqual(totals, filtered.body.summary);
+      assert.deepEqual(JSON.parse(csv.headers.get("X-BBM-Report-Summary")),
+        { ...totals, capturedAt: filtered.body.capturedAt });
+    }
     await db.exec("reset role; set role authenticated");
     await assert.rejects(db.query("select * from public.bbm_realizations"), /permission denied/);
     await assert.rejects(db.query("select public.bbm_report(null,null,null,null,null,null,null,null)"), /permission denied/);

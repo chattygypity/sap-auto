@@ -46,15 +46,23 @@ function displayReceipt(receipt) {
   return { id, file_name, selected_on, exported_at, imported_at, counts, already: Boolean(already) };
 }
 
-export async function caller(req, db) {
+export async function authenticatedUser(req, db, message) {
   const bearer = /^Bearer (.+)$/i.exec(req.headers.authorization ?? "");
-  if (!bearer) throw new HttpError(401, "Masuk untuk mengakses data IW29.");
+  if (!bearer) throw new HttpError(401, message);
   const { data, error } = await db.auth.getUser(bearer[1]);
-  if (error || !data.user || data.user.is_anonymous) throw new HttpError(401, "Sesi berakhir. Masuk kembali.");
+  if (error?.name === "AuthRetryableFetchError" || error?.status >= 500) {
+    throw new HttpError(503, "Layanan masuk belum bisa dihubungi.");
+  }
+  if (error || !data?.user || data.user.is_anonymous) throw new HttpError(401, "Sesi berakhir. Masuk kembali.");
+  return data.user.id;
+}
+
+export async function caller(req, db) {
+  const userId = await authenticatedUser(req, db, "Masuk untuk mengakses data IW29.");
   const role = checked(await db.from("iw29_members").select("role")
-    .eq("user_id", data.user.id).maybeSingle())?.role;
+    .eq("user_id", userId).maybeSingle())?.role;
   if (!role) throw new HttpError(403, "Akun ini belum diberi akses IW29.");
-  return { userId: data.user.id, role };
+  return { userId, role };
 }
 
 export async function prepareImport(db, source, userId, body) {

@@ -1,0 +1,1 @@
+Font 72 by SAP SE. Source: @sap-theming/theming-base-content 11.36.5. The unmodified WOFF2 files are distributed under the included Apache License 2.0.

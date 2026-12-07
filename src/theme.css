@@ -1,0 +1,56 @@
+@font-face {
+  font-family: "72";
+  src: url("/fonts/72/72-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "72";
+  src: url("/fonts/72/72-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "72";
+  src: url("/fonts/72/72-Black.woff2") format("woff2");
+  font-weight: 900;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+  --canvas: #edf3f8;
+  --surface: #fff;
+  --surface-subtle: #f5f7fa;
+  --border: #d3deeb;
+  --shell: #112a43;
+  --shell-line: #3b536b;
+  --shell-muted: #c8d9eb;
+  --shell-active: #81c5ff;
+  --table-heading: #edf3fa;
+  --table-stripe: #f7f9fc;
+  --table-total: #e9f2fc;
+  --report-width: 78rem;
+  --field-border: #788fa4;
+  --ink: #1d2d3e;
+  --muted: #475e75;
+  --accent: #0070f2;
+  --accent-hover: #0057b8;
+  --selected: #ebf5ff;
+  --focus: #0032a5;
+  --positive: #256f3a;
+  --positive-bg: #f1f8f3;
+  --warning: #814500;
+  --negative: #a40808;
+  --negative-bg: #fff2f2;
+  --radius-control: .5rem;
+  --radius-panel: .75rem;
+  --page-gutter: clamp(1rem, 3vw, 2.75rem);
+  --layout-width: 90rem;
+
+  font: 100%/1.45 "72", "Segoe UI", system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--canvas);
+  scroll-padding-top: 4.5rem;
+  scrollbar-color: var(--field-border) var(--surface-subtle);
+}
