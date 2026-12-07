@@ -145,3 +145,35 @@ test("tautan akun dipisahkan dari sesi login biasa", () => {
   assert.equal(accountRedirect({ ...environment, VERCEL_ENV: "production" }), "https://app.example.test/?auth=finish");
   assert.throws(() => accountRedirect({ SAP_AUTO_ACCOUNT_ORIGIN: "http://external.example.test" }), { status: 503 });
 });
+
+test("pesan 429 membedakan kuota email bersama, jeda kirim ulang, dan batas permintaan umum", async () => {
+  const cases = [
+    { error: { status: 429, code: "over_email_send_rate_limit", message: "email rate limit exceeded" },
+      match: /Kuota email proyek Supabase.*Undangan dan reset kata sandi berbagi kuota/ },
+    { error: { status: 429, message: "Email rate limit exceeded" },
+      match: /Kuota email proyek Supabase/ },
+    { error: { status: 429, code: "over_email_send_rate_limit",
+      message: "For security purposes, you can only request this after 37 seconds." }, match: /jeda 37 detik/ },
+    { error: { status: 429, code: "over_request_rate_limit", message: "Request rate limit reached" },
+      match: /membatasi permintaan/ }
+  ];
+
+  for (const { error, match } of cases) {
+    const db = {
+      rpc: async () => ({ data: true }),
+      auth: {
+        getUser: async () => ({ data: { user: { id: admin } } }),
+        admin: {
+          inviteUserByEmail: async () => ({ error }),
+          getUserById: async () => ({ data: { user: { email: "driver@example.test", email_confirmed_at: "verified" } } })
+        },
+        resetPasswordForEmail: async () => ({ error })
+      }
+    };
+    for (const body of [{ action: "invite", email: "driver@example.test" }, { action: "reset", id: driver }]) {
+      await assert.rejects(accountsRequest({
+        method: "POST", url: "/api/accounts", body, headers: { authorization: "Bearer session-test" }
+      }, db, source, environment), { status: 429, message: match });
+    }
+  }
+});

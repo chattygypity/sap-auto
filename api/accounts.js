@@ -23,7 +23,15 @@ function checkEmailResult(result) {
   if (["email_exists", "user_already_exists"].includes(error.code)) {
     throw new HttpError(409, "Email sudah terdaftar. Buka akun tersebut untuk mengatur perannya.");
   }
-  if (error.status === 429) throw new HttpError(429, "Batas pengiriman email tercapai. Coba lagi nanti.");
+  if (error.status === 429) {
+    const message = error.message ?? "";
+    const cooldown = /\bonly request this after\s+(\d{1,6})\s+seconds?\b/i.exec(message);
+    if (cooldown) throw new HttpError(429, "Supabase meminta jeda " + cooldown[1] + " detik sebelum mengirim lagi.");
+    if (error.code === "over_email_send_rate_limit" || /\bemail rate limit exceeded\b/i.test(message)) {
+      throw new HttpError(429, "Kuota email proyek Supabase tercapai. Undangan dan reset kata sandi berbagi kuota. Coba lagi setelah kuota tersedia.");
+    }
+    throw new HttpError(429, "Supabase membatasi permintaan untuk sementara. Coba lagi setelah beberapa saat.");
+  }
   throw new HttpError(502, "Email belum terkirim. Periksa konfigurasi pengiriman di Supabase Auth.");
 }
 

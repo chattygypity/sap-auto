@@ -79,6 +79,8 @@ Tambahkan URL `https://<domain-aplikasi>/?auth=finish` pada **Authentication →
 
 Konfigurasi SMTP khusus di Supabase untuk pengiriman ke pengguna di luar tim proyek. Uji undangan dan pemulihan dengan kotak surat yang dikuasai pengelola. [Redirect URLs](https://supabase.com/docs/guides/auth/redirect-urls) · [SMTP Supabase Auth](https://supabase.com/docs/guides/auth/auth-smtp)
 
+Undangan dan reset kata sandi berbagi kuota email proyek. Jika muncul HTTP 429 karena kuota email, tunggu sampai kuota tersedia. Untuk pengiriman rutin, aktifkan SMTP khusus dan sesuaikan batas email pada pengaturan Auth. [Batas pengiriman Supabase Auth](https://supabase.com/docs/guides/auth/rate-limits)
+
 ## PWA Odometer
 
 Buka **Odometer** atau halaman `/odometer/` pada deployment SAP-AUTO. Aplikasi HTTPS dapat dipasang dari menu browser ponsel. Driver yang sudah pernah masuk dan membuka penugasan dapat mengambil foto awal dan akhir saat offline. Foto menunggu di IndexedDB dan dikirim dalam urutan pengambilan saat aplikasi kembali terhubung dengan akun yang sama. Data situs yang dihapus dari browser ikut menghapus antrean lokal.
