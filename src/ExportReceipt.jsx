@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { counts, requestIw29 } from "./iw29-client.js";
+import { MessageStrip } from "./FioriUI.jsx";
 
 const time = new Intl.DateTimeFormat("id-ID", {
   timeZone: "Asia/Makassar", dateStyle: "medium", timeStyle: "short"
@@ -7,12 +8,14 @@ const time = new Intl.DateTimeFormat("id-ID", {
 
 export function ReceiptSummary({ receipt }) {
   return <div className="receipt">
-    <strong>{receipt.already ? "File sudah pernah diimpor" : "Impor selesai"}</strong>
-    <p>{receipt.file_name}</p>
-    {receipt.imported_at && <small>Diimpor {time.format(new Date(receipt.imported_at))} WITA</small>}
-    {receipt.id && <small className="receipt-id">Tanda terima {receipt.id}</small>}
+    <div className="receipt-head">
+      <strong>{receipt.already ? "File sudah pernah diimpor" : "Impor selesai"}</strong>
+      <p>{receipt.file_name}</p>
+      {receipt.imported_at && <small>Diimpor {time.format(new Date(receipt.imported_at))} WITA</small>}
+      {receipt.id && <small className="receipt-id mono-inline">Tanda terima {receipt.id}</small>}
+    </div>
     <dl>{Object.entries(counts).map(([key, label]) =>
-      <div key={key}><dt>{label}</dt><dd>{receipt.counts[key]}</dd></div>)}</dl>
+      <div key={key}><dt>{label}</dt><dd className="numeric">{receipt.counts[key]}</dd></div>)}</dl>
   </div>;
 }
 
@@ -34,12 +37,11 @@ export default function JobReceipt({ session, id }) {
   return <details className="job-receipt" onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary>Lihat tanda terima impor</summary>
     {!result && <p role="status">Memuat tanda terima…</p>}
-    {result?.error && <>
-      <p className="error" role="alert">{result.error}</p>
+    {result?.error && <MessageStrip tone="negative" role="alert" actions={
       <button type="button" className="secondary" onClick={() => {
         setResult(null); setAttempt((old) => old + 1);
       }}>Coba lagi</button>
-    </>}
+    }>{result.error}</MessageStrip>}
     {result?.receipt && <div aria-live="polite"><ReceiptSummary receipt={result.receipt} /></div>}
   </details>;
 }

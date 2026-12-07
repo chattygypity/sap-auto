@@ -1,45 +1,57 @@
 import React, { useEffect, useState } from "react";
 import { format, stamp, formatValue, cellValue, summaryFormat, send, Pick } from "./bbm-client.jsx";
+import { FioriIcon, MessageStrip, ObjectStatus } from "./FioriUI.jsx";
 
-const icons = {
-  filter: "M3 4h14l-5.5 6.2V16l-3 1v-6.8z",
-  download: "M10 3v9m-3-3 3 3 3-3M4 13v3h12v-3",
-  clock: "M10 5.5V10l2.5 1.5 M17 10a7 7 0 1 0-14 0 7 7 0 0 0 14 0z",
-  sheet: "M4 4h12v12H4zM4 8h12M8 8v8M4 12h12",
-  database: "M16 6c0 1.7-2.7 3-6 3s-6-1.3-6-3 2.7-3 6-3 6 1.3 6 3zm0 0v8c0 1.7-2.7 3-6 3s-6-1.3-6-3V6m12 4c0 1.7-2.7 3-6 3s-6-1.3-6-3",
-  receipt: "M5 3h10v14l-2.5-1.5L10 17l-2.5-1.5L5 17zM8 7h4M8 10h4",
-  volume: "M10 3c2.6 3.6 5 6.2 5 9a5 5 0 1 1-10 0c0-2.8 2.4-5.4 5-9zM8 12a2 2 0 0 0 2 2",
-  wallet: "M15 7V5L5 7a2 2 0 0 0-2 2v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2H6m11 3h-4a1.5 1.5 0 1 0 0 3h4",
+const statusTones = {
+  DISETUJUI: "positive",
+  SAP: "positive",
+  TERCATAT: "info",
+  MANUAL: "info",
+  SAP_MENYUSUL: "critical"
 };
 
-function Icon({ name }) {
-  return <svg aria-hidden="true" viewBox="0 0 20 20" width="20" height="20"
-    fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-    <path d={icons[name]} />
-  </svg>;
+function renderFormattedCell(field, raw, style) {
+  if (field === "status" && raw) {
+    const key = String(raw).toUpperCase().replace(/\s+/g, "_");
+    const tone = statusTones[key] ?? "neutral";
+    return <ObjectStatus tone={tone} subtle>{raw}</ObjectStatus>;
+  }
+  if (field === "plate" && raw) return <span className="plate-inline">{raw}</span>;
+  if ((field === "notif" || field === "sap_order") && raw) return <span className="mono-inline">{raw}</span>;
+  if (style === "pct" && typeof raw === "number") {
+    const cls = raw > 0 ? "delta-up" : raw < 0 ? "delta-down" : "";
+    return <span className={cls}>{cellValue(raw, style)}</span>;
+  }
+  return cellValue(raw, style);
 }
 
 function Table({ columns, rows, footer, caption, wide }) {
   if (!rows.length) return <p className="empty">Belum ada baris untuk ditampilkan.</p>;
-  const numeric = (style) => style ? "numeric" : undefined;
+  const cellClass = (field, style) => {
+    const list = [];
+    if (style) list.push("numeric");
+    if (["day", "plate", "status", "sap_status", "notif", "sap_order"].includes(field)) list.push("nowrap-cell");
+    return list.join(" ") || undefined;
+  };
   return <>
     <p className="bbm-table-hint">Geser tabel untuk melihat kolom lain.</p>
     <div className="scroll bbm-table-scroll" tabIndex={0} role="region" aria-label={caption}>
       <table className={wide ? "bbm-table bbm-table-wide" : "bbm-table"}>
         <caption className="sr-only">{caption}</caption>
         <thead><tr>{columns.map(([field, name, style]) =>
-          <th scope="col" className={numeric(style)} key={field}>{name}</th>)}
+          <th scope="col" className={cellClass(field, style)} key={field}>{name}</th>)}
         </tr></thead>
         <tbody>{rows.map((row) => <tr key={row.listKey ?? row.id ?? row.name ?? row.month}>
           {columns.map(([field, , style], index) => {
-            const value = cellValue(row[field], style);
-            return index === 0 ? <th scope="row" key={field}>{value}</th> :
-              <td className={numeric(style)} key={field}>{value}</td>;
+            const value = field === "odometer" ? row[field] : renderFormattedCell(field, row[field], style);
+            return index === 0
+              ? <th scope="row" className={field === "day" ? "nowrap-cell" : "dept-col"} key={field}>{value}</th>
+              : <td className={cellClass(field, style)} key={field}>{value}</td>;
           })}
         </tr>)}</tbody>
         {footer && <tfoot><tr>{columns.map(([field, , style], index) =>
           index === 0 ? <th scope="row" key={field}>{formatValue(footer[field])}</th> :
-            <td className={numeric(style)} key={field}>{cellValue(footer[field], style)}</td>)}
+            <td className={cellClass(field, style)} key={field}>{cellValue(footer[field], style)}</td>)}
         </tr></tfoot>}
       </table>
     </div>
@@ -85,7 +97,7 @@ function Metrics({ report, month }) {
   ];
   return <dl className="bbm-metrics" aria-label="Ringkasan periode">
     {metrics.map(({ name, value, unit, prefix, detail, icon, baseline }) => <div className="bbm-metric" key={icon}>
-      <span className={"bbm-metric-icon metric-" + icon}><Icon name={icon} /></span>
+      <span className={"bbm-metric-icon metric-" + icon}><FioriIcon name={icon} size={20} /></span>
       <dt>{name}</dt>
       <dd>{prefix && <span>{prefix} </span>}{summaryFormat(value)}{unit && <span> {unit}</span>}</dd>
       <dd className="bbm-metric-detail">{baseline > 0 ? signedPercent.format(value / baseline - 1) + " dari bulan lalu" : detail ?? monthName(month)}</dd>
@@ -108,7 +120,7 @@ function ReportFilters({ initial, defaultMonth, options, onApply }) {
 
   return <section className="panel bbm-filter-panel" aria-labelledby="bbm-filter-title">
     <div className="bbm-filter-heading">
-      <h2 id="bbm-filter-title"><Icon name="filter" />Filter laporan</h2>
+      <h2 id="bbm-filter-title"><FioriIcon name="filter" size={18} /><span>Filter laporan</span></h2>
       <button type="button" className="reset-button" onClick={() => {
         const reset = emptyFilters(defaultMonth);
         setDraft(reset);
@@ -141,9 +153,9 @@ function TripReference({ row }) {
   if (!row.odo_trip_id && row.odo_start == null && row.odo_end == null) return "—";
   const values = formatValue(row.odo_start) + " → " + formatValue(row.odo_end) + " km" +
     (row.distance_km == null ? "" : " · Jarak " + formatValue(row.distance_km) + " km");
-  if (!row.odo_trip_id) return values;
+  if (!row.odo_trip_id) return <span className="mono-inline">{values}</span>;
   return <details className="bbm-odo-reference">
-    <summary>{values}</summary>
+    <summary className="mono-inline">{values}</summary>
     <p><code>{row.odo_trip_id}</code><br />Revisi {row.odo_trip_revision}</p>
   </details>;
 }
@@ -176,7 +188,7 @@ function ReportTable({ view, report, lane, page, setPage }) {
         odometer: lane === "pilot" ? <TripReference row={row} /> : undefined }))} />
     {(page > 0 || report.more) && <nav className="paging" aria-label="Halaman rincian transaksi">
       <button type="button" className="secondary" disabled={!page} onClick={() => setPage(page - 1)}>Sebelumnya</button>
-      <span aria-live="polite">Halaman {page + 1}</span>
+      <span className="paging-label" aria-live="polite">Halaman {page + 1}</span>
       <button type="button" className="secondary" disabled={!report.more} onClick={() => setPage(page + 1)}>Berikutnya</button>
     </nav>}
   </>;
@@ -202,7 +214,7 @@ export default function Bbm({ session }) {
   const report = current?.key === key ? current.data : null;
   const error = current?.key === key ? current.error : "";
   const options = current?.lane === lane ? current.data ?? current.options : null;
-  const capturedAt = report?.capturedAt ?? master?.captured_at;
+  const capturedAt = lane === "sheets" ? (report?.capturedAt ?? master?.captured_at) : null;
   const exportError = download?.query === reportQuery ? download.error : "";
 
   useEffect(() => {
@@ -260,45 +272,58 @@ export default function Bbm({ session }) {
   }
 
   return <section className="bbm" aria-labelledby="bbm-title">
-    <div className="bbm-page-header">
-      <div className="bbm-width">
-        <div className="bbm-heading">
-          <h1 id="bbm-title">Laporan BBM</h1>
-          <button type="button" className="secondary bbm-download" disabled={download?.busy || !report?.summary.count} onClick={exportCsv}>
-            <Icon name="download" />{download?.busy ? "Menyiapkan CSV…" : "Unduh rincian CSV"}
-          </button>
-          {exportError && <p className="error bbm-export-error" role="alert">{exportError}</p>}
+    <div className="fiori-page-header bbm-page-header">
+      <div className="page-width">
+        <div className="fiori-header-top">
+          <div>
+            <h1 id="bbm-title">Laporan BBM</h1>
+            <p className="page-subtitle">{lane === "sheets"
+              ? "Google Sheets menjadi sumber realisasi harian. Salinan ini dapat dibaca dan diunduh."
+              : "Laporan penyaluran yang tercatat langsung di Pilot Supabase."}</p>
+          </div>
+          <div className="fiori-header-actions">
+            <button type="button" className="secondary bbm-download" disabled={download?.busy || !report?.summary.count} onClick={exportCsv}>
+              <FioriIcon name="download" size={16} />
+              <span>{download?.busy ? "Menyiapkan CSV…" : "Unduh rincian CSV"}</span>
+            </button>
+          </div>
         </div>
+        {exportError && <MessageStrip tone="negative" role="alert" className="bbm-export-error">{exportError}</MessageStrip>}
         <div className="bbm-source-row">
           <span className="bbm-source-label">Sumber data</span>
-          <nav className="bbm-source-picker" aria-label="Sumber laporan BBM">
+          <nav className="segmented-control bbm-source-picker" aria-label="Sumber laporan BBM">
             <button type="button" aria-pressed={lane === "sheets"} onClick={() => switchLane("sheets")}>
-              <Icon name="sheet" />Salinan Google Sheets
+              <FioriIcon name="sheet" size={15} />
+              <span>Salinan Google Sheets</span>
             </button>
             <button type="button" aria-pressed={lane === "pilot"} onClick={() => switchLane("pilot")}>
-              <Icon name="database" />Pilot Supabase
+              <FioriIcon name="database" size={15} />
+              <span>Pilot Supabase</span>
             </button>
           </nav>
-          {capturedAt && <span className="bbm-snapshot"><Icon name="clock" />Salinan Sheets {stamp.format(new Date(capturedAt))} WITA</span>}
+          {lane === "sheets" && capturedAt && <span className="bbm-snapshot">
+            <FioriIcon name="clock" size={15} />
+            <span>Salinan Sheets {stamp.format(new Date(capturedAt))} WITA</span>
+          </span>}
+          {lane === "pilot" && <ObjectStatus tone="info" subtle className="bbm-snapshot-status">Data langsung Pilot Supabase</ObjectStatus>}
         </div>
-        <p className="bbm-source-note">{lane === "sheets"
-          ? "Google Sheets menjadi sumber realisasi harian. Salinan ini dapat dibaca dan diunduh."
-          : "Laporan penyaluran yang tercatat di Pilot Supabase."}</p>
       </div>
     </div>
 
-    <div className="bbm-width bbm-body">
-      {master?.error && <div className="panel bbm-feedback">
-        <p className="error" role="alert">{master.error}</p>
+    <div className="page-width bbm-body">
+      {master?.error && <MessageStrip tone="negative" role="alert" actions={
         <button type="button" className="secondary" onClick={() => {
           setMaster(null); setMasterAttempt((old) => old + 1);
         }}>Muat ulang sumber</button>
+      }>{master.error}</MessageStrip>}
+      {!master && <div className="panel load-state">
+        <p role="status">Memuat sumber data BBM…</p>
+        <div className="loading-lines" aria-hidden="true"><span /><span /></div>
       </div>}
-      {!master && <p className="bbm-feedback" role="status">Memuat sumber data BBM…</p>}
-      {master && !master.error && !master.catalog && <p className="bbm-feedback">Salinan master Google Sheets belum tersedia.</p>}
-      {report?.overlap > 0 && <p className="error bbm-feedback" role="alert">
+      {master && !master.error && !master.catalog && <MessageStrip tone="info">Salinan master Google Sheets belum tersedia.</MessageStrip>}
+      {report?.overlap > 0 && <MessageStrip tone="critical" role="alert" title="Potensi duplikasi data pilot">
         {report.overlap} transaksi pilot berbagi notifikasi atau order dengan salinan terbaru. Periksa sebelum rekonsiliasi.
-      </p>}
+      </MessageStrip>}
       {filters.month && <ReportFilters key={lane} initial={filters}
         defaultMonth={defaultMonth || filters.month} options={options} onApply={applyFilters} />}
       {report && <Metrics report={report} month={filters.month} />}
@@ -315,8 +340,9 @@ export default function Bbm({ session }) {
             {report && view === "departments" && <span className="bbm-row-count">{format.format(report.departments.length)} departemen</span>}
           </div>
           {error && <div className="load-state">
-            <p className="error" role="alert">{error}</p>
-            <button type="button" className="secondary" onClick={() => setNonce((old) => old + 1)}>Coba lagi</button>
+            <MessageStrip tone="negative" role="alert" actions={
+              <button type="button" className="secondary" onClick={() => setNonce((old) => old + 1)}>Coba lagi</button>
+            }>{error}</MessageStrip>
           </div>}
           {!report && !error && <div className="load-state">
             <p role="status">Memuat laporan BBM…</p>

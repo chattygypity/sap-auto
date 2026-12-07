@@ -4,7 +4,16 @@ import { supabase } from "./supabase.js";
 import ExportPage from "./ExportPage.jsx";
 import Bbm from "./Bbm.jsx";
 import Iw29 from "./Iw29.jsx";
+import { FioriIcon, MessageStrip } from "./FioriUI.jsx";
 import "./style.css";
+
+function BrandMark() {
+  return <span className="mark" aria-hidden="true">
+    <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+      <path d="M3.5 3.5h5v5h-5zm8 0h5v5h-5zm-8 8h5v5h-5zm8 0h5v5h-5z" />
+    </svg>
+  </span>;
+}
 
 function Login() {
   const [error, setError] = useState("");
@@ -24,41 +33,108 @@ function Login() {
     } finally { setBusy(false); }
   }
 
-  return <section className="panel login">
-    <h1>Masuk</h1>
-    <p>Gunakan akun yang telah diberi akses IW29.</p>
-    <form onSubmit={signIn}>
-      <label>Email<input name="email" type="email" autoComplete="username" required /></label>
+  return <section className="panel login" aria-labelledby="login-title">
+    <div className="login-header">
+      <BrandMark />
+      <div>
+        <h1 id="login-title">Masuk ke SAP-AUTO</h1>
+        <p>Gunakan akun yang telah diberi akses IW29.</p>
+      </div>
+    </div>
+    {error && <MessageStrip tone="negative" role="alert" className="login-alert">{error}</MessageStrip>}
+    <form className="login-form" onSubmit={signIn}>
+      <label>Email<input name="email" type="email" autoComplete="username" placeholder="nama@perusahaan.co.id" required /></label>
       <label>Kata sandi<input name="password" type="password" autoComplete="current-password" required /></label>
-      <button className="primary" disabled={busy}>{busy ? "Memeriksa…" : "Masuk"}</button>
+      <button className="primary login-submit" disabled={busy}>{busy ? "Memeriksa…" : "Masuk"}</button>
     </form>
-    {error && <p className="error" role="alert">{error}</p>}
-    <p><a href="/odometer/">Buka PWA Odometer</a></p>
+    <div className="login-footer">
+      <p>Pengemudi kendaraan operasional?</p>
+      <a className="secondary login-odo-link" href="/odometer/">
+        <FioriIcon name="external" size={16} />
+        <span>Buka PWA Odometer</span>
+      </a>
+    </div>
   </section>;
 }
 
 const moduleLabels = { iw29: "IW29", export: "Ekspor SAP", bbm: "Laporan BBM" };
+const roleNames = { reviewer: "Reviewer", operator: "Operator" };
 
-function AppHeader({ session, role, section, onNavigate }) {
+function UserMenu({ session, role, workflowAdmin }) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef(null);
+  const email = session.user.email ?? "";
+  const initials = email.slice(0, 2).toUpperCase() || "SA";
+  const roleLabel = workflowAdmin ? "Admin Sarana BBM" : (roleNames[role] ?? "");
+
+  useEffect(() => {
+    if (!open) return;
+    function onPointerDown(event) {
+      if (wrapRef.current && !wrapRef.current.contains(event.target)) setOpen(false);
+    }
+    function onKeyDown(event) {
+      if (event.key === "Escape") setOpen(false);
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  return <div className="account-menu" ref={wrapRef}>
+    <button
+      type="button"
+      className="account-trigger"
+      aria-expanded={open}
+      aria-haspopup="menu"
+      onClick={() => setOpen((v) => !v)}
+    >
+      <span className="account-avatar" aria-hidden="true">{initials}</span>
+      <span className="account-email">{email}</span>
+      <FioriIcon name="chevronDown" size={14} className={"account-caret" + (open ? " is-open" : "")} />
+    </button>
+    {open && <div className="account-popover" role="menu" aria-label="Menu akun">
+      <div className="account-popover-info">
+        <strong className="account-popover-email">{email}</strong>
+        {roleLabel && <span className="account-role-pill">{roleLabel}</span>}
+      </div>
+      <div className="account-popover-divider" />
+      <button
+        type="button"
+        role="menuitem"
+        className="account-signout"
+        onClick={() => { setOpen(false); supabase.auth.signOut(); }}
+      >
+        <FioriIcon name="logout" size={16} />
+        <span>Keluar</span>
+      </button>
+    </div>}
+  </div>;
+}
+
+function AppHeader({ session, role, workflowAdmin, section, onNavigate }) {
   return <header className="app-header" data-section={section}>
     <div className="top">
       <div className="brand">
-        <span className="mark"><svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18"
-          fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
-          <path d="M3.5 3.5h5v5h-5zm8 0h5v5h-5zm-8 8h5v5h-5zm8 0h5v5h-5z" />
-        </svg></span>
-        SAP-AUTO
+        <BrandMark />
+        <span className="brand-name">SAP-AUTO</span>
       </div>
       {session && <nav className="app-nav" aria-label="Navigasi utama">
-        {role && Object.entries(moduleLabels).filter(([key]) => key !== "export" || role === "reviewer").map(([key, label]) =>
-          <button type="button" key={key} aria-current={section === key ? "page" : undefined}
-            onClick={() => onNavigate(key)}>{label}</button>)}
-        <a className="app-nav-link" href="/odometer/">Odometer</a>
+        {role && Object.entries(moduleLabels)
+          .filter(([key]) => key !== "export" || role === "reviewer")
+          .map(([key, label]) =>
+            <button type="button" key={key} aria-current={section === key ? "page" : undefined}
+              onClick={() => onNavigate(key)}><span>{label}</span></button>)}
       </nav>}
       {session && <div className="account">
-        <span className="account-avatar" aria-hidden="true">{session.user.email?.slice(0, 2).toUpperCase()}</span>
-        <span className="account-email">{session.user.email}</span>
-        <button type="button" className="secondary" onClick={() => supabase.auth.signOut()}>Keluar</button></div>}
+        <a className="app-nav-link" href="/odometer/">
+          <FioriIcon name="external" size={15} />
+          <span>PWA Odometer</span>
+        </a>
+        <UserMenu session={session} role={role} workflowAdmin={workflowAdmin} />
+      </div>}
     </div>
   </header>;
 }
@@ -66,16 +142,17 @@ function AppHeader({ session, role, section, onNavigate }) {
 function Dashboard({ session }) {
   const [section, setSection] = useState("iw29");
   const [revision, setRevision] = useState(0);
-  const [role, setRole] = useState("");
+  const [accessInfo, setAccessInfo] = useState({ role: "", workflowAdmin: false });
   const main = useRef(null);
   const moveFocus = useRef(false);
+  const { role, workflowAdmin } = accessInfo;
   const activeSection = section === "export" && role !== "reviewer" ? "iw29" : section;
 
   useEffect(() => {
     document.title = moduleLabels[activeSection] + " · SAP-AUTO";
     if (moveFocus.current) {
       moveFocus.current = false;
-      main.current.focus();
+      main.current?.focus();
     }
     return () => { document.title = "SAP-AUTO"; };
   }, [activeSection]);
@@ -86,11 +163,16 @@ function Dashboard({ session }) {
     setSection(next);
   }
 
+  const handleRole = useCallback((nextRole, nextAdmin = false) => {
+    setAccessInfo((old) => (old.role === nextRole && old.workflowAdmin === nextAdmin
+      ? old : { role: nextRole, workflowAdmin: Boolean(nextAdmin) }));
+  }, []);
+
   const refreshIw29 = useCallback(() => setRevision((old) => old + 1), []);
   return <>
-    <AppHeader session={session} role={role} section={activeSection} onNavigate={navigate} />
-    <main ref={main} tabIndex={-1} className={activeSection === "iw29" ? undefined : activeSection + "-main"}>
-      <Iw29 session={session} revision={revision} onRole={setRole} hidden={activeSection !== "iw29"} />
+    <AppHeader session={session} role={role} workflowAdmin={workflowAdmin} section={activeSection} onNavigate={navigate} />
+    <main ref={main} tabIndex={-1} className="app-main">
+      <Iw29 session={session} revision={revision} onRole={handleRole} hidden={activeSection !== "iw29"} />
       {role === "reviewer" && <ExportPage hidden={activeSection !== "export"} session={session}
         supabase={supabase} onImport={refreshIw29} />}
       {activeSection === "bbm" && <Bbm session={session} />}
@@ -110,8 +192,11 @@ function App() {
   return <>
     <AppHeader />
     <main className="entry">
-      {!supabase ? <p role="alert" className="error">Konfigurasi Supabase untuk aplikasi belum tersedia.</p> :
-        session === undefined ? <p role="status">Memeriksa sesi…</p> : <Login />}
+      {!supabase ? <MessageStrip tone="negative" role="alert" className="entry-alert">Konfigurasi Supabase untuk aplikasi belum tersedia.</MessageStrip> :
+        session === undefined ? <section className="panel login login-loading" aria-busy="true">
+          <p role="status">Memeriksa sesi…</p>
+          <div className="loading-lines" aria-hidden="true"><span /><span /><span /></div>
+        </section> : <Login />}
     </main>
   </>;
 }

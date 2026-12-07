@@ -19,38 +19,141 @@
 
 :root {
   color-scheme: light;
-  --canvas: #edf3f8;
-  --surface: #fff;
-  --surface-subtle: #f5f7fa;
-  --border: #d3deeb;
-  --shell: #112a43;
-  --shell-line: #3b536b;
-  --shell-muted: #c8d9eb;
-  --shell-active: #81c5ff;
-  --table-heading: #edf3fa;
-  --table-stripe: #f7f9fc;
-  --table-total: #e9f2fc;
-  --report-width: 78rem;
-  --field-border: #788fa4;
-  --ink: #1d2d3e;
-  --muted: #475e75;
-  --accent: #0070f2;
-  --accent-hover: #0057b8;
-  --selected: #ebf5ff;
-  --focus: #0032a5;
-  --positive: #256f3a;
-  --positive-bg: #f1f8f3;
-  --warning: #814500;
-  --negative: #a40808;
-  --negative-bg: #fff2f2;
+
+  /* SAP Fiori Morning Horizon — Surface & Canvas */
+  --sap-bg-canvas: #f5f6f7;
+  --sap-shell-bg: #ffffff;
+  --sap-surface: #ffffff;
+  --sap-surface-subtle: #f7f9fb;
+  --sap-surface-hover: #eff4f9;
+
+  /* Borders & Fields */
+  --sap-border: #d9e2ec;
+  --sap-border-strong: #bcc8d6;
+  --sap-field-border: #556b82;
+
+  /* Typography Ink */
+  --sap-text-primary: #1d2d3e;
+  --sap-text-secondary: #556b82;
+
+  /* Brand & Interactive */
+  --sap-brand: #0070f2;
+  --sap-brand-hover: #0064d9;
+  --sap-brand-active: #004eb0;
+  --sap-selected-bg: #ebf5ff;
+  --sap-selected-border: #89c4ff;
+  --sap-focus: #0032a5;
+
+  /* Semantic Status (Morning Horizon) */
+  --sap-positive: #256f3a;
+  --sap-positive-bg: #f1f9f4;
+  --sap-positive-border: #a6dfbf;
+
+  --sap-critical: #a93e00;
+  --sap-critical-bg: #fff8eb;
+  --sap-critical-border: #f2c98a;
+
+  --sap-negative: #aa0808;
+  --sap-negative-bg: #fff0f0;
+  --sap-negative-border: #f2b8b5;
+
+  --sap-info: #0057d2;
+  --sap-info-bg: #ebf5ff;
+  --sap-info-border: #b3d7ff;
+
+  --sap-neutral: #556b82;
+  --sap-neutral-bg: #eff2f5;
+  --sap-neutral-border: #d1dbe5;
+
+  /* Table Surfaces */
+  --sap-table-head: #f2f5f8;
+  --sap-table-stripe: #fafbfc;
+  --sap-table-total: #edf5ff;
+
+  /* Driver High-Contrast Hero Slate */
+  --sap-hero-slate: #1d2d3e;
+  --sap-hero-slate-soft: #2c4056;
+
+  /* Spacing Scale (4px base) */
+  --sp-1: .25rem;
+  --sp-2: .5rem;
+  --sp-3: .75rem;
+  --sp-4: 1rem;
+  --sp-5: 1.25rem;
+  --sp-6: 1.5rem;
+  --sp-8: 2rem;
+
+  /* Geometry & Layout */
+  --radius-tag: .375rem;
   --radius-control: .5rem;
   --radius-panel: .75rem;
-  --page-gutter: clamp(1rem, 3vw, 2.75rem);
-  --layout-width: 90rem;
+  --shell-width: 90rem;
+  --page-gutter: clamp(1rem, 2.5vw, 2rem);
 
-  font: 100%/1.45 "72", "Segoe UI", system-ui, sans-serif;
-  color: var(--ink);
-  background: var(--canvas);
-  scroll-padding-top: 4.5rem;
-  scrollbar-color: var(--field-border) var(--surface-subtle);
+  /* Elevation (offset + soft blur) */
+  --shadow-shell: 0 1px 0 #d9e2ec, 0 2px 6px rgba(29, 45, 62, .06);
+  --shadow-card: 0 0 2px rgba(29, 45, 62, .12), 0 2px 8px rgba(29, 45, 62, .05);
+  --shadow-popover: 0 4px 16px rgba(29, 45, 62, .14), 0 0 2px rgba(29, 45, 62, .12);
+  --shadow-dialog: 0 12px 36px rgba(29, 45, 62, .26), 0 0 2px rgba(29, 45, 62, .16);
+
+  /* Motion */
+  --ease-fiori: cubic-bezier(0.2, 0, 0, 1);
+  --dur-fast: 150ms;
+  --dur-base: 200ms;
+
+  /* Typography */
+  --font-sans: "72", "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+
+  /* Legacy aliases kept for seamless transition */
+  --canvas: var(--sap-bg-canvas);
+  --surface: var(--sap-surface);
+  --surface-subtle: var(--sap-surface-subtle);
+  --border: var(--sap-border);
+  --field-border: var(--sap-field-border);
+  --ink: var(--sap-text-primary);
+  --muted: var(--sap-text-secondary);
+  --accent: var(--sap-brand);
+  --accent-hover: var(--sap-brand-hover);
+  --selected: var(--sap-selected-bg);
+  --focus: var(--sap-focus);
+  --positive: var(--sap-positive);
+  --positive-bg: var(--sap-positive-bg);
+  --warning: var(--sap-critical);
+  --negative: var(--sap-negative);
+  --negative-bg: var(--sap-negative-bg);
+  --table-heading: var(--sap-table-head);
+  --table-stripe: var(--sap-table-stripe);
+  --table-total: var(--sap-table-total);
+  --layout-width: var(--shell-width);
+  --report-width: var(--shell-width);
+
+  font: 100%/1.45 var(--font-sans);
+  color: var(--sap-text-primary);
+  background: var(--sap-bg-canvas);
+  scroll-padding-top: 4rem;
+  scrollbar-color: #9cb0c4 var(--sap-surface-subtle);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; font-size: .875rem; -webkit-font-smoothing: antialiased; }
+::selection { color: var(--sap-text-primary); background: #c5e1ff; }
+:focus-visible { outline: 2px solid var(--sap-focus); outline-offset: 2px; }
+input, textarea, select { caret-color: var(--sap-focus); }
+h1, h2, h3 { text-wrap: balance; }
+p { text-wrap: pretty; }
+
+@keyframes fiori-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

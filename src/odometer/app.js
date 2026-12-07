@@ -9,13 +9,14 @@ const screen = $('screen');
 const dialog = $('capture');
 const proofDialog = $('proof-preview');
 const proofContent = $('proof-content');
+const confirmDialog = $('confirm-box');
 const kilometers = new Intl.NumberFormat('id-ID');
 const clock = new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Makassar' });
 const labels = { WAITING: 'Menunggu berangkat', ACTIVE: 'Dalam perjalanan',
   REVIEW: 'Selesai · Perlu ditinjau', VERIFIED: 'Selesai · Tervalidasi', CANCELLED: 'Dibatalkan' };
 const assignmentLabels = { PENDING: 'Menunggu persetujuan', APPROVED: 'Disetujui', REJECTED: 'Ditolak', CANCELLED: 'Dibatalkan', EXPIRED: 'Kedaluwarsa' };
 const statusTone = { ACTIVE: 'info', REVIEW: 'pending', VERIFIED: 'positive', APPROVED: 'positive',
-  PENDING: 'pending', REJECTED: 'negative' };
+  PENDING: 'pending', REJECTED: 'negative', WAITING: 'pending' };
 let data, uploads = [], online = false, loading = false, mode = 'driver', photo, capture;
 let selection = fullFrame, drag, savingPhoto = false;
 const offlineOwner = 'sap-auto-web-odometer-owner';
@@ -84,6 +85,50 @@ function notice(message = '', error = false) {
   $('notice').textContent = message;
   $('notice').classList.toggle('error', error);
 }
+
+function confirmAction({ title = 'Konfirmasi', message, confirmLabel = 'Lanjutkan' }) {
+  return new Promise(resolve => {
+    if (!confirmDialog || typeof confirmDialog.showModal !== 'function') {
+      resolve(window.confirm(message));
+      return;
+    }
+    $('confirm-title').textContent = title;
+    $('confirm-desc').textContent = message;
+    $('confirm-ok').textContent = confirmLabel;
+    const finish = result => {
+      $('confirm-ok').onclick = null;
+      $('confirm-cancel').onclick = null;
+      confirmDialog.oncancel = null;
+      if (confirmDialog.open) confirmDialog.close();
+      resolve(result);
+    };
+    $('confirm-ok').onclick = () => finish(true);
+    $('confirm-cancel').onclick = () => finish(false);
+    confirmDialog.oncancel = event => { event.preventDefault(); finish(false); };
+    confirmDialog.showModal();
+    $('confirm-cancel').focus();
+  });
+}
+
+// Header overflow menu (mobile)
+const menuToggle = $('menu-toggle');
+const menuWrap = $('bar-menu-wrap');
+function closeMenu() {
+  menuWrap?.classList.remove('is-open');
+  menuToggle?.setAttribute('aria-expanded', 'false');
+}
+menuToggle?.addEventListener('click', event => {
+  event.stopPropagation();
+  const next = !menuWrap.classList.contains('is-open');
+  menuWrap.classList.toggle('is-open', next);
+  menuToggle.setAttribute('aria-expanded', String(next));
+});
+document.addEventListener('pointerdown', event => {
+  if (menuWrap?.classList.contains('is-open') && !menuWrap.contains(event.target)) closeMenu();
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') closeMenu();
+});
 
 function button(text, action, className) {
   const result = el('button', text, className);
@@ -273,10 +318,11 @@ function renderLogin(message) {
   notice();
   const panel = card(null, el('h1', 'Masuk ke Odometer'),
     el('p', 'Gunakan akun SAP-AUTO yang didaftarkan untuk Odometer.', 'muted'));
-  if (message) panel.append(el('p', message, 'muted'));
+  if (message) panel.append(el('p', message, 'warning'));
   if (supabase && navigator.onLine) {
     const email = field('Email', 'email', { type: 'email', max: 254 });
     email.querySelector('input').autocomplete = 'username';
+    email.querySelector('input').placeholder = 'driver@perusahaan.co.id';
     const password = field('Kata sandi', 'password', { type: 'password', max: 200 });
     password.querySelector('input').autocomplete = 'current-password';
     panel.append(form('Masuk', async values => {
@@ -292,13 +338,14 @@ function render() {
   const { actor } = data;
   if (!actor.admin) mode = 'driver';
   else if (!actor.id) mode = 'admin';
-  $('connection').textContent = online ? 'Terhubung' : 'Offline';
+  const pendingCount = uploads.filter(item => !item.awaitingReport).length;
+  $('connection').textContent = online ? 'Terhubung' : pendingCount ? `Offline · ${pendingCount} antre` : 'Offline';
   $('refresh').hidden = false;
   $('logout').hidden = false;
   $('connection').dataset.state = online ? 'online' : 'offline';
   $('page-title').textContent = mode === 'admin' ? 'Panel Odometer' : 'Perjalanan saya';
   document.body.dataset.odoView = mode;
-  $('page-actor').textContent = mode === 'admin' ? actor.name || 'Admin' : '';
+  $('page-actor').textContent = mode === 'admin' ? (actor.name ? actor.name + ' · Pemantauan trip dan bukti odometer' : 'Admin Sarana BBM · Pemantauan trip dan bukti odometer') : '';
   $('page-heading').hidden = false;
   screen.classList.remove('login-screen');
   const nav = $('mode');
@@ -340,7 +387,7 @@ function assignmentCard(item) {
   const { plate, label, tone } = assignmentIdentity(item);
   const node = el('article', undefined, 'item');
   const header = el('div', undefined, 'card-heading');
-  header.append(el('h3', plate), badge(label, tone));
+  header.append(el('h3', plate, 'plate'), badge(label, tone));
   node.append(header);
   if (item.status === 'CANCELLED') {
     node.append(el('p', item.cancelReason || 'Alasan tidak tercatat.'));
@@ -376,8 +423,8 @@ function driverProfile(assignments, vehicleId, active) {
   expiry.append(expiresAt);
   const vehicleDetail = el('div');
   const expiryDetail = el('div');
-  vehicleDetail.append(el('span', 'Kendaraan ditugaskan', 'eyebrow'), plate);
-  expiryDetail.append(el('span', 'Berlaku hingga', 'eyebrow'), expiry);
+  vehicleDetail.append(el('span', 'Kendaraan ditugaskan', 'meta-label'), plate);
+  expiryDetail.append(el('span', 'Berlaku hingga', 'meta-label'), expiry);
   vehicle.append(vehicleDetail, expiryDetail);
 
   const showVehicle = id => {
@@ -395,24 +442,30 @@ function driverProfile(assignments, vehicleId, active) {
   return { profile, showVehicle };
 }
 
-function driverReading(stage, trip, upload, action) {
+function driverReading(stage, trip, upload, action, isCurrentStep) {
   const start = stage === 'start';
-  const section = el('div', undefined, 'driver-reading' + (start ? '' : ' is-end'));
+  const proof = trip?.[stage];
+  const value = start ? trip?.finalStart : trip?.finalEnd;
+  const done = Boolean(proof || upload || Number.isInteger(value));
+  const section = el('div', undefined,
+    'driver-reading' + (start ? '' : ' is-end') + (done ? ' is-done' : '') + (isCurrentStep ? ' is-active-step' : ''));
   const heading = el('div', undefined, 'card-heading');
   const title = el('h3', undefined, 'capture-step');
   const step = el('span', start ? '1' : '2', 'step-number');
   step.setAttribute('aria-hidden', 'true');
   title.append(step, start ? 'Odometer awal' : 'Odometer akhir');
-  const proof = trip?.[stage];
-  const value = start ? trip?.finalStart : trip?.finalEnd;
   const status = upload?.failure ? ['Gagal dikirim', 'negative'] : upload?.awaitingReport ? ['Foto siap', 'positive']
     : upload ? ['Di antrean', 'info'] : proof ? ['Foto tersimpan', 'positive'] : ['Belum difoto', 'neutral'];
   heading.append(title, badge(...status));
-  const row = el('div', undefined, 'driver-reading-row');
-  row.append(withIcon(action, 'camera'));
-  const display = Number.isInteger(value) ? km(value) : proof || upload ? 'Menunggu validasi' : start ? 'Nilai km awal' : 'Nilai km akhir';
-  row.append(el('span', display, 'km-display' + (Number.isInteger(value) ? ' has-value' : '')));
-  section.append(heading, row);
+
+  const readout = el('div', undefined, 'km-readout');
+  const readoutLabel = el('span', 'Angka tervalidasi / status', 'meta-label');
+  const display = Number.isInteger(value) ? km(value) : proof || upload ? 'Menunggu validasi admin' : start ? 'Belum difoto' : 'Belum ada bacaan';
+  const kmNode = el('strong', display, 'km-display' + (Number.isInteger(value) ? ' has-value' : ''));
+  readout.append(readoutLabel, kmNode);
+
+  if (!isCurrentStep && !action.disabled) action.classList.add('secondary');
+  section.append(heading, readout, withIcon(action, 'camera'));
   return section;
 }
 
@@ -459,17 +512,20 @@ function driverScreen() {
       plate: available.find(vehicle => vehicle.id === input.vehicleId)?.plate });
   });
   const startButton = startForm.lastElementChild;
+  startButton.classList.add('step-cta');
   startButton.disabled = Boolean(active) || (!pending && !available.length);
   if (task) {
     const details = el('div', undefined, 'driver-destination');
-    details.append(el('span', 'Tujuan / lokasi perjalanan'), el('strong', task.destination));
-    if (task.notif) details.append(el('p', 'Notifikasi ' + task.notif, 'muted'));
-    details.append(badge(active ? 'Dalam perjalanan' : 'Menunggu berangkat', active ? 'info' : 'pending'));
+    const destRow = el('div', undefined, 'card-heading');
+    destRow.append(el('span', 'Tujuan / lokasi perjalanan', 'meta-label'),
+      badge(active ? 'Dalam perjalanan' : 'Menunggu berangkat', active ? 'info' : 'pending'));
+    details.append(destRow, el('strong', task.destination));
+    if (task.notif) details.append(el('p', 'Notifikasi ' + task.notif, 'muted mono-sub'));
     startForm.prepend(details);
   } else {
     const destination = field('Tujuan / lokasi perjalanan', 'destination', { markRequired: true });
     const destinationInput = destination.querySelector('input');
-    destinationInput.placeholder = 'Masukkan tujuan';
+    destinationInput.placeholder = 'Masukkan tujuan perjalanan';
     destinationInput.disabled = !available.length;
     startForm.prepend(destination);
     if (available.length > 1) {
@@ -485,12 +541,20 @@ function driverScreen() {
       startForm.prepend(vehicle);
     }
   }
-  startForm.append(driverReading('start', active, startUpload, startButton));
-  current.append(startForm);
-  const endButton = button('Ambil foto akhir', () => openCapture({ tripId: active.id, stage: 'end', pool: Boolean(active.notif), plate: active.plate }), 'end-capture');
+
+  const startReady = !startButton.disabled;
+  const endButton = button('Ambil foto akhir', () => openCapture({ tripId: active.id, stage: 'end', pool: Boolean(active.notif), plate: active.plate }), 'step-cta end-capture');
   endButton.disabled = !(active?.start || Number.isInteger(active?.finalStart) || (startUpload && !startUpload.failure)) ||
     Boolean(endUpload);
-  current.append(driverReading('end', active, endUpload, endButton));
+  const endReady = !endButton.disabled;
+
+  startForm.append(driverReading('start', active, startUpload, startButton, startReady));
+  current.append(startForm);
+  const connector = el('div', undefined, 'step-connector');
+  connector.setAttribute('aria-hidden', 'true');
+  current.append(connector);
+  current.append(driverReading('end', active, endUpload, endButton, endReady));
+
   if (active && !active.start && !Number.isInteger(active.finalStart) && !startUpload) {
     current.append(el('p', 'Lanjutkan foto awal di perangkat yang memulai perjalanan.', 'muted'));
   } else if (!task && !available.length) {
@@ -500,14 +564,13 @@ function driverScreen() {
   const estimate = el('div', undefined, 'distance-estimate');
   const distance = Number.isInteger(active?.distance) ? km(active.distance) : '— km';
   estimate.append(el('span', 'Estimasi jarak trip'), el('strong', distance));
-  const report = withIcon(button('Kirim laporan trip ke admin', () => releaseReport(endUpload), 'send-report'), 'send');
-  report.disabled = !endUpload?.awaitingReport || (Boolean(startUpload?.failure) && !active?.start &&
-    !Number.isInteger(active?.finalStart));
   current.append(estimate);
-  if (!task?.notif || endUpload?.awaitingReport) current.append(report);
-  if (endUpload?.awaitingReport) {
-    current.append(discardDraftButton(endUpload));
-  }
+
+  const showSubmitBar = !task?.notif || endUpload?.awaitingReport;
+  const nodes = [profile, current];
+
+  const queued = uploads.filter(item => !item.awaitingReport || item !== endUpload);
+  if (queued.length) nodes.push(uploadCard(queued));
 
   const history = card('Riwayat trip terakhir Anda');
   history.classList.add('driver-history');
@@ -523,51 +586,85 @@ function driverScreen() {
     if (Number.isInteger(trip.distance)) item.append(el('p', 'Jarak tempuh ' + km(trip.distance), 'history-distance'));
     history.append(item);
   }
+  nodes.push(history);
 
-  const assignment = el('details', undefined, 'card driver-assignments');
-  assignment.open = !available.length && !active;
-  assignment.append(el('summary', 'Penugasan kendaraan'));
-  const actions = el('div', undefined, 'stack');
-  for (const item of data.assignments) actions.append(assignmentCard(item));
-  assignment.append(actions);
-  const queued = uploads.filter(item => !item.awaitingReport || item !== endUpload);
-  return [profile, current, ...(queued.length ? [uploadCard(queued)] : []), history, ...(data.assignments.length ? [assignment] : [])];
+  if (data.assignments.length) {
+    const assignment = el('details', undefined, 'card driver-assignments');
+    assignment.open = !available.length && !active;
+    assignment.append(el('summary', 'Penugasan kendaraan (' + data.assignments.length + ')'));
+    const actions = el('div', undefined, 'stack');
+    for (const item of data.assignments) actions.append(assignmentCard(item));
+    assignment.append(actions);
+    nodes.push(assignment);
+  }
+
+  if (showSubmitBar) {
+    const stickyBar = el('div', undefined, 'driver-sticky-bar');
+    const inner = el('div', undefined, 'driver-sticky-inner');
+    const report = withIcon(button('Kirim laporan trip ke admin', () => releaseReport(endUpload), 'send-report'), 'send');
+    report.disabled = !endUpload?.awaitingReport || (Boolean(startUpload?.failure) && !active?.start &&
+      !Number.isInteger(active?.finalStart));
+    inner.append(report);
+    if (endUpload?.awaitingReport) inner.append(discardDraftButton(endUpload));
+    stickyBar.append(inner);
+    nodes.push(stickyBar);
+  }
+
+  return nodes;
 }
 
 function discardDraftButton(item) {
   return button('Hapus foto akhir', async () => {
-    if (!window.confirm('Hapus foto akhir dari perangkat ini?')) return;
+    const ok = await confirmAction({
+      title: 'Hapus foto akhir?',
+      message: 'Foto akhir yang belum dikirim akan dihapus dari penyimpanan perangkat ini.',
+      confirmLabel: 'Hapus foto'
+    });
+    if (!ok) return;
     await discardDraft(item.uploadId, item.owner);
     await refresh();
-  }, 'secondary discard-draft');
+  }, 'secondary danger discard-draft');
 }
 
 function uploadCard(queued) {
-  const queue = card('Antrean unggahan');
+  const queue = card('Antrean unggahan (' + queued.length + ')');
+  queue.classList.add('upload-queue-card');
   for (const item of queued) {
-    const heading = el('p', (item.stage === 'start' ? 'Foto awal' : 'Foto akhir') + ' · ' + item.plate);
-    queue.append(heading);
+    const row = el('div', undefined, 'upload-queue-item');
+    const head = el('div', undefined, 'card-heading');
+    head.append(el('strong', (item.stage === 'start' ? 'Foto awal' : 'Foto akhir') + ' · ' + item.plate),
+      badge(item.failure ? 'Gagal dikirim' : item.awaitingReport ? 'Draf perangkat' : 'Di antrean',
+        item.failure ? 'negative' : item.awaitingReport ? 'pending' : 'info'));
+    row.append(head);
     if (item.awaitingReport) {
-      queue.append(el('p', 'Foto akhir ini tersimpan di perangkat untuk perjalanan sebelumnya.', 'muted'), discardDraftButton(item));
+      row.append(el('p', 'Foto akhir ini tersimpan di perangkat untuk perjalanan sebelumnya.', 'muted'), discardDraftButton(item));
+      queue.append(row);
       continue;
     }
-    if (!item.failure) continue;
-    const actions = el('div', undefined, 'actions');
-    actions.append(button('Coba lagi', async () => {
-      await saveUpload({ ...item, failure: '' });
-      await refresh();
-    }, 'secondary'), button('Buang foto', async () => {
-      if (item.stage === 'start' && uploads.some(u => u.tripId === item.tripId && u.stage === 'end')) {
-        throw new Error('Hapus foto akhir terlebih dahulu.');
-      }
-      if (window.confirm('Hapus foto yang belum berhasil dikirim dari perangkat ini?')) {
-        await removeUpload(item.uploadId);
+    if (item.failure) {
+      const actions = el('div', undefined, 'actions');
+      actions.append(button('Coba lagi', async () => {
+        await saveUpload({ ...item, failure: '' });
         await refresh();
-      }
-    }, 'secondary danger'));
-    queue.append(el('p', item.failure, 'muted'), actions);
+      }, 'secondary'), button('Buang foto', async () => {
+        if (item.stage === 'start' && uploads.some(u => u.tripId === item.tripId && u.stage === 'end')) {
+          throw new Error('Hapus foto akhir terlebih dahulu.');
+        }
+        const ok = await confirmAction({
+          title: 'Buang foto dari antrean?',
+          message: 'Foto yang belum berhasil dikirim akan dihapus permanen dari perangkat ini.',
+          confirmLabel: 'Buang foto'
+        });
+        if (ok) {
+          await removeUpload(item.uploadId);
+          await refresh();
+        }
+      }, 'secondary danger'));
+      row.append(el('p', item.failure, 'muted'), actions);
+    }
+    queue.append(row);
   }
-  if (queued.some(item => !item.awaitingReport)) queue.append(button('Kirim ulang', refresh, 'secondary'));
+  if (queued.some(item => !item.awaitingReport)) queue.append(button('Kirim ulang antrean', refresh, 'secondary'));
   return queue;
 }
 
@@ -613,7 +710,7 @@ function proofControls(trip, stage, proof) {
   }, 'secondary');
   toggle.setAttribute('aria-controls', inline.id);
   toggle.setAttribute('aria-expanded', 'false');
-  controls.append(toggle, inline);
+  controls.append(toggle);
   if (proof.hasContext) {
     const contextButton = el('button', 'Buka konteks panel', 'secondary proof-context');
     contextButton.type = 'button';
@@ -625,6 +722,7 @@ function proofControls(trip, stage, proof) {
     });
     controls.append(contextButton);
   }
+  controls.append(inline);
   return controls;
 }
 
@@ -639,7 +737,7 @@ function readings(trip, admin = false) {
     const proof = trip[stage];
     const display = proof && !Number.isInteger(value) ? 'Menunggu admin' : km(value);
     const heading = el('div', undefined, 'reading-heading');
-    heading.append(el('span', label, 'eyebrow'));
+    heading.append(el('span', label, 'meta-label'));
     reading.append(heading, el('strong', display, proof && !Number.isInteger(value) ? 'reading-pending' : ''));
 
     if (admin && proof) {
@@ -691,7 +789,7 @@ function tripDetails(trip) {
       const inputField = field(label + ' (km)', phase, readingSpec(value ?? suggestion(phase)));
       const read = trip[phase]?.ai?.read;
       if (read?.reader?.startsWith('seven-segment-') && /^\d{1,8}$/.test(read.raw)) {
-        const wrap = el('div');
+        const wrap = el('div', undefined, 'lcd-field-wrap');
         wrap.append(inputField, button('Salin digit LCD ' + label.toLowerCase(), () => {
           inputField.querySelector('input').value = String(Number(read.raw));
         }, 'secondary'));
@@ -726,7 +824,7 @@ function tripRows(trip) {
   const evidence = el('td');
   const notification = el('td', trip.notif ? undefined : '—');
   if (trip.notif) {
-    const link = el('a', trip.notif);
+    const link = el('a', trip.notif, 'mono-link');
     link.href = '/?aksi=proses&notif=' + encodeURIComponent(trip.notif);
     link.setAttribute('aria-label', 'Buka notifikasi ' + trip.notif + ' di IW29');
     notification.append(link);
@@ -773,12 +871,46 @@ function tripRows(trip) {
   return [row, detail];
 }
 
+function adminKpiStrip(items, onSelectFilter) {
+  const counts = { REVIEW: 0, ACTIVE: 0, WAITING: 0, VERIFIED: 0 };
+  for (const item of items) {
+    if (Object.hasOwn(counts, item.status)) counts[item.status]++;
+  }
+  const defs = [
+    { key: 'REVIEW', label: 'Perlu ditinjau', tone: 'pending', symbol: 'warning' },
+    { key: 'ACTIVE', label: 'Dalam perjalanan', tone: 'info', symbol: 'car' },
+    { key: 'WAITING', label: 'Menunggu berangkat', tone: 'neutral', symbol: 'clock' },
+    { key: 'VERIFIED', label: 'Tervalidasi', tone: 'positive', symbol: 'check' }
+  ];
+  const grid = el('div', undefined, 'admin-kpi-grid');
+  grid.setAttribute('role', 'group');
+  grid.setAttribute('aria-label', 'Ringkasan status trip');
+  for (const def of defs) {
+    const tile = el('button', undefined, 'admin-kpi-card tone-' + def.tone);
+    tile.type = 'button';
+    tile.dataset.kpiStatus = def.key;
+    tile.setAttribute('aria-pressed', String(reviewFilter === def.key));
+    const head = el('div', undefined, 'admin-kpi-head');
+    const iconBox = el('span', undefined, 'admin-kpi-icon');
+    iconBox.append(icon(def.symbol));
+    head.append(el('span', def.label, 'admin-kpi-label'), iconBox);
+    tile.append(head, el('strong', kilometers.format(counts[def.key]), 'admin-kpi-value'));
+    tile.addEventListener('click', () => {
+      reviewFilter = reviewFilter === def.key ? 'all' : def.key;
+      onSelectFilter();
+    });
+    grid.append(tile);
+  }
+  return grid;
+}
+
 function reviewPanel(items) {
   const heading = el('div', undefined, 'review-heading');
   const title = el('div', undefined, 'review-title');
   title.append(sectionTitle('Dashboard trip', 'inspect'));
   const search = el('input');
   search.type = 'search';
+  search.className = 'review-search';
   search.value = reviewQuery;
   search.placeholder = 'Nomor notifikasi, driver, atau plat';
   search.setAttribute('aria-label', 'Cari trip');
@@ -801,13 +933,19 @@ function reviewPanel(items) {
   const hint = el('p', 'Geser tabel untuk melihat kolom lain.', 'table-hint muted');
   const empty = el('p', undefined, 'review-empty muted');
   empty.setAttribute('role', 'status');
-  const priority = { ACTIVE: 0, WAITING: 1, REVIEW: 2, VERIFIED: 3, CANCELLED: 4 };
+  const priority = { REVIEW: 0, ACTIVE: 1, WAITING: 2, VERIFIED: 3, CANCELLED: 4 };
   const sorted = [...items].sort((a, b) => (priority[a.status] ?? 4) - (priority[b.status] ?? 4));
-  const controls = [['all', 'Semua'], ['WAITING', 'Menunggu berangkat'], ['ACTIVE', 'Dalam perjalanan'],
-    ['REVIEW', 'Selesai · Perlu ditinjau'], ['VERIFIED', 'Selesai · Tervalidasi']];
+  const controls = [['all', 'Semua'], ['REVIEW', 'Selesai · Perlu ditinjau'], ['ACTIVE', 'Dalam perjalanan'],
+    ['WAITING', 'Menunggu berangkat'], ['VERIFIED', 'Selesai · Tervalidasi']];
+  let kpiStrip;
   const update = () => {
     for (const control of filters.children) {
       control.setAttribute('aria-pressed', String(reviewFilter === control.dataset.status));
+    }
+    if (kpiStrip) {
+      for (const tile of kpiStrip.children) {
+        tile.setAttribute('aria-pressed', String(reviewFilter === tile.dataset.kpiStatus));
+      }
     }
     const query = search.value.trim().toLocaleLowerCase();
     const matching = sorted.filter(trip => (reviewFilter === 'all' || reviewFilter === trip.status) &&
@@ -817,6 +955,7 @@ function reviewPanel(items) {
     empty.textContent = sorted.length ? 'Tidak ada trip yang cocok.' : 'Belum ada trip.';
     list.replaceChildren(...matching.flatMap(tripRows));
   };
+  kpiStrip = adminKpiStrip(items, update);
   for (const [status, label] of controls) {
     const control = el('button', label, 'review-filter');
     control.type = 'button';
@@ -832,14 +971,16 @@ function reviewPanel(items) {
     reviewQuery = search.value;
     update();
   });
-  heading.append(title, search, filters);
+  const topRow = el('div', undefined, 'review-top-row');
+  topRow.append(title, search);
+  heading.append(topRow, filters);
   const panel = card(null, heading, hint, region, empty);
   panel.classList.add('review-panel');
-  return panel;
+  return [kpiStrip, panel];
 }
 
 function adminScreen() {
-  return [reviewPanel(data.adminTrips)];
+  return reviewPanel(data.adminTrips);
 }
 
 function openCapture(input) {
@@ -872,14 +1013,25 @@ function drawSelection(frame) {
   const x = frame.left * width, y = frame.top * height, right = frame.right * width, bottom = frame.bottom * height;
   ctx.drawImage(photo.image, 0, 0, width, height);
   if (!isCropped(frame)) return;
-  ctx.fillStyle = 'rgba(0, 0, 0, .55)';
+  ctx.fillStyle = 'rgba(29, 45, 62, .58)';
   ctx.fillRect(0, 0, width, y);
   ctx.fillRect(0, bottom, width, height - bottom);
   ctx.fillRect(0, y, x, bottom - y);
   ctx.fillRect(right, y, width - right, bottom - y);
-  ctx.strokeStyle = '#d8f4a8';
-  ctx.lineWidth = Math.max(2, Math.min(width, height) / 135);
+  const lw = Math.max(2, Math.min(width, height) / 140);
+  ctx.strokeStyle = '#6ec3ff';
+  ctx.lineWidth = lw;
   ctx.strokeRect(x, y, right - x, bottom - y);
+  // Crisp corner brackets
+  const corner = Math.max(10, Math.min(right - x, bottom - y) * 0.2);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = lw * 1.6;
+  ctx.beginPath();
+  ctx.moveTo(x, y + corner); ctx.lineTo(x, y); ctx.lineTo(x + corner, y);
+  ctx.moveTo(right - corner, y); ctx.lineTo(right, y); ctx.lineTo(right, y + corner);
+  ctx.moveTo(x, bottom - corner); ctx.lineTo(x, bottom); ctx.lineTo(x + corner, bottom);
+  ctx.moveTo(right - corner, bottom); ctx.lineTo(right, bottom); ctx.lineTo(right, bottom - corner);
+  ctx.stroke();
 }
 
 function selectCrop(frame) {
@@ -1008,15 +1160,18 @@ $('capture-form').addEventListener('submit', async event => {
   }
 });
 $('refresh').onclick = () => perform($('refresh'), refresh);
-$('logout').onclick = () => perform($('logout'), async () => {
-  const owner = session?.user.id ?? localStorage.getItem(offlineOwner);
-  if (session) {
-    const { error } = await supabase.auth.signOut({ scope: 'local' });
-    if (error) throw new Error('Sesi belum bisa ditutup. Sambungkan perangkat ke internet dan coba lagi.');
-  }
-  if (session || data) updateAuth('SIGNED_OUT', null);
-  if (owner) await clearProfile(owner).catch(() => {});
-});
+$('logout').onclick = () => {
+  closeMenu();
+  perform($('logout'), async () => {
+    const owner = session?.user.id ?? localStorage.getItem(offlineOwner);
+    if (session) {
+      const { error } = await supabase.auth.signOut({ scope: 'local' });
+      if (error) throw new Error('Sesi belum bisa ditutup. Sambungkan perangkat ke internet dan coba lagi.');
+    }
+    if (session || data) updateAuth('SIGNED_OUT', null);
+    if (owner) await clearProfile(owner).catch(() => {});
+  });
+};
 window.addEventListener('online', () => {
   retryCount = 0;
   clearTimeout(retryTimer);
@@ -1033,19 +1188,22 @@ window.addEventListener('offline', () => {
   refresh();
 });
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && data && !dialog.open && !proofDialog.open && !screen.contains(document.activeElement)) refresh();
+  if (!document.hidden && data && !dialog.open && !proofDialog.open && !confirmDialog?.open && !screen.contains(document.activeElement)) refresh();
 });
 window.addEventListener('beforeinstallprompt', event => {
   event.preventDefault();
   installPrompt = event;
   $('install').hidden = false;
 });
-$('install').onclick = () => perform($('install'), async () => {
-  if (!installPrompt) return;
-  await installPrompt.prompt();
-  installPrompt = null;
-  $('install').hidden = true;
-});
+$('install').onclick = () => {
+  closeMenu();
+  perform($('install'), async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    installPrompt = null;
+    $('install').hidden = true;
+  });
+};
 window.addEventListener('appinstalled', () => { $('install').hidden = true; });
 
 function updateAuth(event, next) {
@@ -1067,6 +1225,7 @@ function updateAuth(event, next) {
     openTripDetails.clear();
     if (proofDialog.open) proofDialog.close();
     if (dialog.open && !savingPhoto) dialog.close();
+    if (confirmDialog?.open) confirmDialog.close();
     if (next) screen.replaceChildren(card(null, el('p', 'Memeriksa akses Odometer…')));
     else renderLogin('');
     if (previous) clearProfile(previous).catch(() => {});

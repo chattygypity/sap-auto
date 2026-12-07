@@ -3,9 +3,28 @@ import { decodePhoto, fullFrame, preparePhoto } from "./odometer/photo.js";
 import { assessAiReadings } from "./odometer/review.js";
 import { formatValue, stamp, send, Pick } from "./bbm-client.jsx";
 import { requestIw29 } from "./iw29-client.js";
+import { FioriIcon, MessageStrip, ObjectStatus } from "./FioriUI.jsx";
 
 const statusLabel = {
-  TERCATAT: "Tercatat", SAP_MENYUSUL: "SAP menyusul", DISETUJUI: "Disetujui"
+  TERCATAT: { label: "Tercatat", tone: "info" },
+  SAP_MENYUSUL: { label: "SAP menyusul", tone: "critical" },
+  DISETUJUI: { label: "Disetujui", tone: "positive" }
+};
+
+const tripMeta = {
+  WAITING: { label: "Menunggu berangkat", tone: "critical" },
+  ACTIVE: { label: "Dalam perjalanan", tone: "info" },
+  REVIEW: { label: "Selesai · Perlu ditinjau", tone: "critical" },
+  VERIFIED: { label: "Selesai · Tervalidasi", tone: "positive" }
+};
+
+const stepLabels = {
+  overview: "Ringkasan",
+  classify: "Jenis permintaan",
+  fuel: "Catat penyaluran BBM",
+  odometer: "Odometer & bukti",
+  complete: "Lengkapi SAP",
+  cancel: "Batalkan penugasan"
 };
 
 function useSave(session, onSaving, onDone) {
@@ -31,9 +50,9 @@ function useSave(session, onSaving, onDone) {
 }
 
 function FormActions({ busy, onBack, label }) {
-  return <div className="bbm-buttons">
-    <button className="primary" disabled={busy}>{busy ? "Menyimpan…" : label}</button>
+  return <div className="bbm-buttons operation-form-actions">
     <button className="secondary" type="button" disabled={busy} onClick={onBack}>Batal</button>
+    <button className="primary" disabled={busy}>{busy ? "Menyimpan…" : label}</button>
   </div>;
 }
 
@@ -80,7 +99,7 @@ function RealizationForm({ session, metadata, candidate, requestType, onDone, on
     const problem = validateRealization(info);
     if (problem) {
       setInvalid(problem);
-      form.elements.namedItem(problem.field).focus();
+      form.elements.namedItem(problem.field)?.focus();
       return;
     }
     setInvalid(null);
@@ -168,8 +187,10 @@ function RealizationForm({ session, metadata, candidate, requestType, onDone, on
 
   const titleId = requestType ? "bbm-fuel-entry-title" : "bbm-entry-title";
   return <section className="bbm-inset" aria-labelledby={titleId}>
-    <h2 id={titleId}>{candidate ? "Catat penyaluran aktual BBM" : "Input realisasi manual"}</h2>
-    {lockSap && <p>Nomor, status SAP, jenis BBM, dan liter mengikuti kandidat yang sudah siap.</p>}
+    <h2 id={titleId} className="sr-only">{candidate ? "Catat penyaluran aktual BBM" : "Input realisasi manual"}</h2>
+    {lockSap && <MessageStrip tone="info" className="operation-inline-strip">
+      Nomor, status SAP, jenis BBM, dan liter mengikuti kandidat yang sudah siap.
+    </MessageStrip>}
     <form className="bbm-form" onSubmit={submit}
       onChange={(event) => {
         if (invalid && [invalid.field, "odoStart"].includes(event.target.name)) setInvalid(null);
@@ -200,52 +221,58 @@ function RealizationForm({ session, metadata, candidate, requestType, onDone, on
         {requestType !== "POOL" && <Pick title={requestType ? "Kendaraan penerima (opsional)" : "Kendaraan"}
           name="vehicle" required={!requestType} placeholder={requestType ? "Tanpa kendaraan penerima" : undefined}
           values={cat.vehicles.map((row) => ({ key: row.key, label: row.plate }))} />}
-        {!requestType && <label>Tujuan<input name="destination" maxLength={240} required /></label>}
-        {!requestType && <>
-        <div className="bbm-odo-lookup">
-          <button className="secondary" type="button"
-            onClick={(event) => searchTrips(event.currentTarget.form)}>Cari perjalanan terverifikasi</button>
-          {tripOptions?.trips.length > 0 && <label>Perjalanan terverifikasi
-            <select value={proof?.id ?? ""} onChange={pickTrip}>
-              <option value="">Pilih perjalanan</option>
-              {tripOptions.trips.map((trip) => <option key={trip.id} value={trip.id}>
-                {stamp.format(new Date(trip.endAt))} WITA · {trip.destination} · {formatValue(trip.odoStart)} → {formatValue(trip.odoEnd)} km
-              </option>)}
-            </select>
-          </label>}
-          {tripOptions?.trips.length === 0 && <p role="status">Belum ada perjalanan terverifikasi untuk pilihan ini.</p>}
-          {tripOptions?.more && <p role="status">Menampilkan 30 perjalanan terbaru. Gunakan ID bila perjalanan tidak muncul.</p>}
-        </div>
-        <div className="bbm-odo-lookup">
-          <label>ID perjalanan Odometer<input value={tripId} maxLength={36} disabled={lookup.busy}
-            onChange={(event) => {
-              setTripId(event.target.value); detachTrip(event.target.form); setLookup({ busy: false, error: "" });
-            }} onKeyDown={(event) => {
-              if (event.key === "Enter") { event.preventDefault(); loadTrip(event.target.form); }
-            }} /></label>
-          <button className="secondary" type="button" disabled={lookup.busy}
-            onClick={(event) => loadTrip(event.currentTarget.form)}>{lookup.busy ? "Memeriksa…" : "Ambil dari perjalanan"}</button>
-          {proof && <button className="secondary" type="button" onClick={(event) => {
-            setTripId(""); detachTrip(event.currentTarget.form);
-          }}>Lepas perjalanan</button>}
-          {proof && <p role="status">Bacaan terverifikasi · {proof.plate} · {proof.driver}</p>}
-          {lookup.error && <p className="error" role="alert">{lookup.error}</p>}
-        </div>
-        {[["odoStart", "Odometer awal"], ["odoEnd", "Odometer akhir"]].map(([field, label]) =>
-          <label key={field}>{label}<input name={field} inputMode="numeric" pattern="[0-9]{1,10}"
-            readOnly={!!proof} {...invalidProps(field)} /></label>)}
-        </>}
-        <label>Catatan<textarea name="note" maxLength={500} rows={2} /></label>
-        {candidate && <label className="bbm-check"><input name="delivered" type="checkbox" required /> BBM sudah disalurkan</label>}
+        {!requestType && <label className="full-field">Tujuan<input name="destination" maxLength={240} required /></label>}
+        {!requestType && <div className="full-field odo-lookup-box">
+          <div className="bbm-odo-lookup">
+            <button className="secondary" type="button"
+              onClick={(event) => searchTrips(event.currentTarget.form)}>
+              <FioriIcon name="search" size={15} />
+              <span>Cari perjalanan terverifikasi</span>
+            </button>
+            {tripOptions?.trips.length > 0 && <label>Perjalanan terverifikasi
+              <select value={proof?.id ?? ""} onChange={pickTrip}>
+                <option value="">Pilih perjalanan</option>
+                {tripOptions.trips.map((trip) => <option key={trip.id} value={trip.id}>
+                  {stamp.format(new Date(trip.endAt))} WITA · {trip.destination} · {formatValue(trip.odoStart)} → {formatValue(trip.odoEnd)} km
+                </option>)}
+              </select>
+            </label>}
+            {tripOptions?.trips.length === 0 && <p role="status">Belum ada perjalanan terverifikasi untuk pilihan ini.</p>}
+            {tripOptions?.more && <p role="status">Menampilkan 30 perjalanan terbaru. Gunakan ID bila perjalanan tidak muncul.</p>}
+          </div>
+          <div className="bbm-odo-lookup">
+            <label>ID perjalanan Odometer<input value={tripId} maxLength={36} disabled={lookup.busy}
+              placeholder="UUID dari PWA Odometer"
+              onChange={(event) => {
+                setTripId(event.target.value); detachTrip(event.target.form); setLookup({ busy: false, error: "" });
+              }} onKeyDown={(event) => {
+                if (event.key === "Enter") { event.preventDefault(); loadTrip(event.target.form); }
+              }} /></label>
+            <button className="secondary" type="button" disabled={lookup.busy}
+              onClick={(event) => loadTrip(event.currentTarget.form)}>{lookup.busy ? "Memeriksa…" : "Ambil dari perjalanan"}</button>
+            {proof && <button className="secondary" type="button" onClick={(event) => {
+              setTripId(""); detachTrip(event.currentTarget.form);
+            }}>Lepas perjalanan</button>}
+            {proof && <MessageStrip tone="positive" className="full-field">Bacaan terverifikasi · {proof.plate} · {proof.driver}</MessageStrip>}
+            {lookup.error && <MessageStrip tone="negative" role="alert" className="full-field">{lookup.error}</MessageStrip>}
+          </div>
+          <div className="odo-pair-grid">
+            {[["odoStart", "Odometer awal (km)"], ["odoEnd", "Odometer akhir (km)"]].map(([field, label]) =>
+              <label key={field}>{label}<input name={field} inputMode="numeric" pattern="[0-9]{1,10}"
+                readOnly={!!proof} {...invalidProps(field)} /></label>)}
+          </div>
+        </div>}
+        <label className="full-field">Catatan<textarea name="note" maxLength={500} rows={3} placeholder="Tambahkan catatan penyaluran bila diperlukan" /></label>
+        {candidate && <label className="bbm-check full-field"><input name="delivered" type="checkbox" required /> BBM sudah disalurkan</label>}
       </fieldset>
-      {invalid && <p id="bbm-field-error" className="error" role="alert">{invalid.message}</p>}
-      {!invalid && error && <p className="error" role="alert">{error}</p>}
+      {invalid && <MessageStrip tone="negative" role="alert" className="operation-inline-strip">
+        <span id="bbm-field-error">{invalid.message}</span>
+      </MessageStrip>}
+      {!invalid && error && <MessageStrip tone="negative" role="alert" className="operation-inline-strip">{error}</MessageStrip>}
       <FormActions busy={busy || lookup.busy} onBack={onBack} label="Simpan penyaluran" />
     </form>
   </section>;
 }
-
-const tripLabels = { WAITING: "Menunggu berangkat", ACTIVE: "Dalam perjalanan", REVIEW: "Selesai", VERIFIED: "Selesai" };
 
 async function odometerAction(session, action, input) {
   const reply = await fetch("/api/odometer", { method: "POST",
@@ -258,8 +285,8 @@ async function odometerAction(session, action, input) {
 
 function AvailableAsset({ title, options, name, id, label }) {
   const [search, setSearch] = useState("");
-  return <>
-    <label>Cari {title.toLowerCase()}<input type="search" value={search}
+  return <div className="asset-picker">
+    <label>Cari {title.toLowerCase()}<input type="search" value={search} placeholder={"Filter " + title.toLowerCase() + "…"}
       onChange={event => setSearch(event.target.value)} /></label>
     <label>{title}<select name={name} required defaultValue="">
       <option value="">Pilih</option>
@@ -268,7 +295,7 @@ function AvailableAsset({ title, options, name, id, label }) {
           {item[label]}{item.busy ? " · Sedang bertugas" : ""}
         </option>)}
     </select></label>
-  </>;
+  </div>;
 }
 
 function PoolTripControls({ trip, session, busy, run, reload, aiAvailable }) {
@@ -281,6 +308,8 @@ function PoolTripControls({ trip, session, busy, run, reload, aiAvailable }) {
   const assessment = assessAiReadings(trip);
   const start = trip.finalStart ?? (assessment.canPrefill ? trip.start.ai.read.value : "");
   const end = trip.finalEnd ?? (assessment.canPrefill ? trip.end.ai.read.value : "");
+  const meta = tripMeta[trip.status] ?? { label: trip.status, tone: "neutral" };
+
   async function saveStage(event) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -308,21 +337,42 @@ function PoolTripControls({ trip, session, busy, run, reload, aiAvailable }) {
       return odometerAction(session, "capture", photoRequest.current.input);
     });
   }
+
   return <>
-    <p role="status"><strong>{tripLabels[trip.status]}</strong> · {trip.driverName} · {trip.plate} · {trip.destination}</p>
-    <p>Odometer awal {formatValue(trip.finalStart)} km · Odometer akhir {formatValue(trip.finalEnd)} km · Jarak {formatValue(trip.distance)} km</p>
-    {["start", "end"].filter(phase => trip[phase]).map(phase =>
-      <div key={phase} className="bbm-trip-proof">
-        <button type="button" className="secondary" disabled={busy} onClick={async () => {
-          try {
-            const result = await odometerAction(session, "proof", { tripId: trip.id, stage: phase });
-            setProof(old => ({ ...old, [phase]: { url: result.url } }));
-          } catch (error) { setProof(old => ({ ...old, [phase]: { error: error.message } })); }
-        }}>Lihat foto {phase === "start" ? "awal" : "akhir"}</button>
-        {proof[phase]?.url && <img src={proof[phase].url} alt={"Bukti odometer " + (phase === "start" ? "awal" : "akhir")} />}
-        {proof[phase]?.error && <p role="alert">{proof[phase].error}</p>}
-      </div>)}
-    {stage && <details>
+    <div className="pool-trip-banner">
+      <div className="pool-trip-banner-top">
+        <strong>{trip.driverName} · <span className="plate-inline">{trip.plate}</span></strong>
+        <ObjectStatus tone={meta.tone}>{meta.label}</ObjectStatus>
+      </div>
+      <p className="pool-trip-dest">Tujuan: {trip.destination}</p>
+      <dl className="pool-trip-metrics">
+        <div><dt>Odometer awal</dt><dd className="mono-inline">{formatValue(trip.finalStart)} km</dd></div>
+        <div><dt>Odometer akhir</dt><dd className="mono-inline">{formatValue(trip.finalEnd)} km</dd></div>
+        <div><dt>Jarak tempuh</dt><dd className="mono-inline">{formatValue(trip.distance)} km</dd></div>
+      </dl>
+    </div>
+
+    {(trip.start || trip.end) && <div className="pool-proof-grid">
+      {["start", "end"].filter(phase => trip[phase]).map(phase =>
+        <div key={phase} className="bbm-trip-proof">
+          <div className="bbm-trip-proof-head">
+            <strong>Odometer {phase === "start" ? "awal" : "akhir"}</strong>
+            <button type="button" className="secondary" disabled={busy} onClick={async () => {
+              try {
+                const result = await odometerAction(session, "proof", { tripId: trip.id, stage: phase });
+                setProof(old => ({ ...old, [phase]: { url: result.url } }));
+              } catch (error) { setProof(old => ({ ...old, [phase]: { error: error.message } })); }
+            }}>
+              <FioriIcon name="eye" size={15} />
+              <span>Lihat foto {phase === "start" ? "awal" : "akhir"}</span>
+            </button>
+          </div>
+          {proof[phase]?.url && <img src={proof[phase].url} alt={"Bukti odometer " + (phase === "start" ? "awal" : "akhir")} />}
+          {proof[phase]?.error && <MessageStrip tone="negative" role="alert">{proof[phase].error}</MessageStrip>}
+        </div>)}
+    </div>}
+
+    {stage && <details className="fiori-accordion">
       <summary>Catat odometer {phaseLabel} sebagai admin</summary>
       <form className="bbm-form" onSubmit={saveStage}>
         <fieldset className="bbm-fields" disabled={busy}>
@@ -330,35 +380,45 @@ function PoolTripControls({ trip, session, busy, run, reload, aiAvailable }) {
             <option value="photo">Foto odometer</option><option value="manual">Input angka manual</option>
           </select></label>
           <label>Waktu kejadian (WITA)<input type="datetime-local" name="at" step="1" />
-            <small>Kosongkan untuk waktu sekarang.</small></label>
-          {method === "photo" ? <label>Foto odometer {phaseLabel}
+            <small className="field-help">Kosongkan untuk waktu sekarang.</small></label>
+          {method === "photo" ? <label className="full-field">Foto odometer {phaseLabel}
             <input type="file" name="photo" accept="image/*" capture="environment" required /></label> : <>
               <label>Odometer {phaseLabel} (km)<input type="number" name="km" min="0" max="99999999" required /></label>
               <label>Alasan input manual<input name="reason" maxLength={250} required /></label>
             </>}
         </fieldset>
-        <button type="submit" className="primary" disabled={busy}>Simpan odometer {phaseLabel}</button>
+        <div className="bbm-buttons">
+          <button type="submit" className="primary" disabled={busy}>Simpan odometer {phaseLabel}</button>
+        </div>
       </form>
     </details>}
-    {trip.status === "REVIEW" && aiAvailable && trip.start && trip.end && <button type="button"
-      className="secondary" disabled={busy} onClick={() => reload(() => odometerAction(session, "readPhotos", { tripId: trip.id }))}>
-      Baca foto odometer
-    </button>}
-    {trip.status === "REVIEW" && assessment.warning && <p role="status">{assessment.warning}</p>}
-    {["REVIEW", "VERIFIED"].includes(trip.status) && <details open={trip.status === "REVIEW"}>
+
+    {trip.status === "REVIEW" && aiAvailable && trip.start && trip.end && <div className="bbm-buttons">
+      <button type="button" className="secondary" disabled={busy}
+        onClick={() => reload(() => odometerAction(session, "readPhotos", { tripId: trip.id }))}>
+        <FioriIcon name="sparkle" size={15} />
+        <span>Baca foto odometer</span>
+      </button>
+    </div>}
+
+    {trip.status === "REVIEW" && assessment.warning && <MessageStrip tone="critical">{assessment.warning}</MessageStrip>}
+
+    {["REVIEW", "VERIFIED"].includes(trip.status) && <details className="fiori-accordion" open={trip.status === "REVIEW"}>
       <summary>{trip.status === "REVIEW" ? "Konfirmasi bacaan dari bukti" : "Koreksi bacaan odometer"}</summary>
       <form key={start + ":" + end} className="bbm-form" onSubmit={event => {
-      event.preventDefault();
-      const fields = new FormData(event.currentTarget);
-      run(() => odometerAction(session, "review", { ...base, start: Number(fields.get("start")),
-        end: Number(fields.get("end")), reason: fields.get("reason") }));
-    }}>
-      <fieldset className="bbm-fields" disabled={busy}>
-        <label>Odometer awal (km)<input name="start" type="number" min="0" max="99999999" defaultValue={start} required /></label>
-        <label>Odometer akhir (km)<input name="end" type="number" min="0" max="99999999" defaultValue={end} required /></label>
-        <label>Alasan<input name="reason" maxLength={250} defaultValue={trip.status === "REVIEW" ? "Bacaan diperiksa admin." : ""} required /></label>
-      </fieldset>
-      <button type="submit" className="primary" disabled={busy}>Sahkan bacaan odometer</button>
+        event.preventDefault();
+        const fields = new FormData(event.currentTarget);
+        run(() => odometerAction(session, "review", { ...base, start: Number(fields.get("start")),
+          end: Number(fields.get("end")), reason: fields.get("reason") }));
+      }}>
+        <fieldset className="bbm-fields" disabled={busy}>
+          <label>Odometer awal (km)<input name="start" type="number" min="0" max="99999999" defaultValue={start} required /></label>
+          <label>Odometer akhir (km)<input name="end" type="number" min="0" max="99999999" defaultValue={end} required /></label>
+          <label className="full-field">Alasan<input name="reason" maxLength={250} defaultValue={trip.status === "REVIEW" ? "Bacaan diperiksa admin." : ""} required /></label>
+        </fieldset>
+        <div className="bbm-buttons">
+          <button type="submit" className="primary" disabled={busy}>Sahkan bacaan odometer</button>
+        </div>
       </form>
     </details>}
   </>;
@@ -402,10 +462,11 @@ function CandidateWorkflow({ session, initialCandidate, completionOnly, busy, on
     load(abort.signal);
     return () => abort.abort();
   }, [query, session.access_token]);
+
   useLayoutEffect(() => {
     if (previousStep.current === step) return;
     previousStep.current = step;
-    stepContent.current.focus();
+    stepContent.current?.focus();
   }, [step]);
 
   async function run(action, operation) {
@@ -418,8 +479,7 @@ function CandidateWorkflow({ session, initialCandidate, completionOnly, busy, on
         if (result.trip) {
           setFeedback("Penugasan dikirim ke driver.");
           setStep("overview");
-        }
-        else if (kind === "BBM_ONLY") {
+        } else if (kind === "BBM_ONLY") {
           setFeedback("Jenis permintaan tersimpan.");
           setStep("fuel");
         } else setFeedback("Penugasan dibatalkan.");
@@ -439,8 +499,9 @@ function CandidateWorkflow({ session, initialCandidate, completionOnly, busy, on
   }
 
   function finish(receipt, transaction) {
+    const meta = statusLabel[receipt.status];
     setFeedback((step === "complete" ? "Data SAP diperbarui" : "Penyaluran tersimpan") +
-      " · " + (statusLabel[receipt.status] ?? receipt.status));
+      " · " + (meta?.label ?? receipt.status));
     setState(old => ({ ...old, realized: true, realization: {
       ...old.realization, id: receipt.id, status: receipt.status, revision: receipt.revision, ...transaction
     } }));
@@ -451,45 +512,79 @@ function CandidateWorkflow({ session, initialCandidate, completionOnly, busy, on
 
   const showType = state && !completionOnly && !trip && !realized &&
     (step === "classify" || (step === "overview" && state.requestType !== "BBM_ONLY"));
+  const fuelBadge = realization?.status ? statusLabel[realization.status] : (realized ? { label: "Tercatat", tone: "info" } : { label: "Belum tercatat", tone: "neutral" });
+  const tMeta = trip ? (tripMeta[trip.status] ?? { label: trip.status, tone: "neutral" }) : null;
 
   return <div className="operation-step" tabIndex={-1} ref={stepContent}>
-    {feedback && <p className="operation-success" role="status">{feedback}</p>}
-    {error && <p className="error" role="alert">{error}</p>}
-    {!state && !error && <p role="status">Memuat status notifikasi…</p>}
+    {step !== "overview" && <nav className="operation-breadcrumb" aria-label="Langkah proses">
+      <button type="button" className="ghost-btn breadcrumb-back" disabled={busy} onClick={back}>
+        <FioriIcon name="back" size={14} />
+        <span>Ringkasan</span>
+      </button>
+      <span className="breadcrumb-sep" aria-hidden="true">/</span>
+      <span className="breadcrumb-current">{stepLabels[step] ?? step}</span>
+    </nav>}
+
+    {feedback && <MessageStrip tone="positive" className="operation-inline-strip">{feedback}</MessageStrip>}
+    {error && <MessageStrip tone="negative" role="alert" className="operation-inline-strip">{error}</MessageStrip>}
+    {!state && !error && <div className="load-state">
+      <p role="status">Memuat status notifikasi…</p>
+      <div className="loading-lines" aria-hidden="true"><span /><span /></div>
+    </div>}
+
     {state && <dl className="operation-summary">
-      <div><dt>Status SAP</dt><dd>{candidate.data.userStatus || "—"}</dd></div>
-      <div><dt>Penyaluran BBM</dt><dd>{statusLabel[realization?.status] ?? (realized ? "Tercatat" : "Belum tercatat")}</dd></div>
-      {!completionOnly && trip && <div><dt>Trip</dt><dd>{tripLabels[trip.status]} · {trip.plate}
-        {trip.status === "REVIEW" && " · Bacaan perlu disahkan"}</dd></div>}
+      <div>
+        <dt>Status SAP</dt>
+        <dd><span className={"sap-code-tag" + (candidate.data.userStatus?.includes("APPR") && !candidate.data.userStatus?.includes("NOAP") ? " is-appr" : "")}>
+          {candidate.data.userStatus || "—"}
+        </span></dd>
+      </div>
+      <div>
+        <dt>Penyaluran BBM</dt>
+        <dd><ObjectStatus tone={fuelBadge.tone} subtle>{fuelBadge.label}</ObjectStatus></dd>
+      </div>
+      {!completionOnly && trip && <div>
+        <dt>Trip pool</dt>
+        <dd><ObjectStatus tone={tMeta.tone}>{tMeta.label} · {trip.plate}</ObjectStatus></dd>
+      </div>}
     </dl>}
+
     {showType &&
-        <form className="bbm-form" onSubmit={event => {
-          event.preventDefault();
-          process({ operation: "save", ...Object.fromEntries(new FormData(event.currentTarget)) });
-        }}>
-          <fieldset className="bbm-fields" disabled={busy}>
-            <label>Jenis permintaan SAP<select value={kind} onChange={event => setKind(event.target.value)} required>
-              <option value="">Pilih jenis permintaan</option><option value="POOL">Permintaan kendaraan pool</option>
-              <option value="BBM_ONLY">Permintaan BBM saja</option>
-            </select></label>
-            {kind === "POOL" && <>
-              <AvailableAsset title="Driver" options={state.drivers} name="driverId" id="id" label="name" />
-              <AvailableAsset title="Kendaraan" options={state.vehicles} name="vehicleId" id="id" label="plate" />
-              <label>Tujuan<input name="destination" maxLength={120} required /></label>
-            </>}
-          </fieldset>
-          {kind && <div className="bbm-buttons"><button type="submit" className="primary" disabled={busy}>
+      <form className="bbm-form" onSubmit={event => {
+        event.preventDefault();
+        process({ operation: "save", ...Object.fromEntries(new FormData(event.currentTarget)) });
+      }}>
+        <fieldset className="bbm-fields" disabled={busy}>
+          <legend>Klasifikasi permintaan</legend>
+          <label className="full-field">Jenis permintaan SAP<select value={kind} onChange={event => setKind(event.target.value)} required>
+            <option value="">Pilih jenis permintaan</option>
+            <option value="POOL">Permintaan kendaraan pool</option>
+            <option value="BBM_ONLY">Permintaan BBM saja</option>
+          </select></label>
+          {kind === "POOL" && <>
+            <AvailableAsset title="Driver" options={state.drivers} name="driverId" id="id" label="name" />
+            <AvailableAsset title="Kendaraan" options={state.vehicles} name="vehicleId" id="id" label="plate" />
+            <label className="full-field">Tujuan<input name="destination" maxLength={120} placeholder="Masukkan tujuan perjalanan" required /></label>
+          </>}
+        </fieldset>
+        {kind && <div className="bbm-buttons operation-form-actions">
+          {step === "classify" && <button type="button" className="secondary" disabled={busy}
+            onClick={() => guard(() => { setKind(state.requestType); setStep("overview"); })}>Kembali ke ringkasan</button>}
+          <button type="submit" className="primary" disabled={busy}>
             {kind === "POOL" ? "Tugaskan driver dan kendaraan" : "Simpan jenis permintaan"}
           </button>
-            {step === "classify" && <button type="button" className="secondary" disabled={busy}
-              onClick={() => guard(() => { setKind(state.requestType); setStep("overview"); })}>Kembali ke ringkasan</button>}
-          </div>}
-        </form>}
+        </div>}
+      </form>}
+
     {state && step === "overview" && <>
-      {completionOnly && !canComplete && <p>Tidak ada data SAP yang perlu dilengkapi untuk notifikasi ini.</p>}
+      {completionOnly && !canComplete && <MessageStrip tone="info">Tidak ada data SAP yang perlu dilengkapi untuk notifikasi ini.</MessageStrip>}
       {trip && <section className="operation-trip" aria-label="Ringkasan trip">
-        <strong>{trip.driverName} · {trip.plate}</strong><p>Tujuan {trip.destination}</p>
-        {trip.distance != null && <p>Odometer {formatValue(trip.finalStart)}–{formatValue(trip.finalEnd)} km · Jarak {formatValue(trip.distance)} km</p>}
+        <div className="operation-trip-head">
+          <strong>{trip.driverName} · <span className="plate-inline">{trip.plate}</span></strong>
+          <ObjectStatus tone={tMeta.tone}>{tMeta.label}</ObjectStatus>
+        </div>
+        <p>Tujuan: {trip.destination}</p>
+        {trip.distance != null && <p className="mono-inline">Odometer {formatValue(trip.finalStart)}–{formatValue(trip.finalEnd)} km · Jarak {formatValue(trip.distance)} km</p>}
       </section>}
       <div className="bbm-buttons operation-actions">
         {trip?.status === "REVIEW" && <button type="button" className="primary" disabled={busy} onClick={() => setStep("odometer")}>Tinjau bacaan odometer</button>}
@@ -502,33 +597,47 @@ function CandidateWorkflow({ session, initialCandidate, completionOnly, busy, on
         {trip && trip.status !== "REVIEW" && <button type="button" className="secondary" disabled={busy} onClick={() => setStep("odometer")}>
           {trip.status === "VERIFIED" ? "Lihat bacaan dan bukti" : "Bantuan pencatatan odometer"}
         </button>}
-        {trip?.status === "WAITING" && !realized && <button type="button" className="secondary" disabled={busy}
+        {trip?.status === "WAITING" && !realized && <button type="button" className="secondary danger-action" disabled={busy}
           onClick={() => setStep("cancel")}>Batalkan penugasan</button>}
       </div>
     </>}
+
     {step === "fuel" && canRealize && <OperationMaster session={session}>{metadata =>
       <RealizationForm session={session} metadata={metadata} candidate={candidate} requestType={state.requestType}
         onDone={finish} onBack={back} busy={busy} onSaving={onSaving} />
     }</OperationMaster>}
+
     {step === "complete" && canComplete && <CompleteForm row={realization} session={session} onDone={finish}
       onBack={back} busy={busy} onSaving={onSaving} />}
+
     {step === "odometer" && trip && <section className="bbm-workflow-trip">
-      <h3>Pencatatan odometer</h3>
       <PoolTripControls key={trip.revision} trip={trip} session={session} run={action => run(action, "reading")} busy={busy}
         aiAvailable={state.aiAvailable}
         reload={action => run(async () => { await action(); return (await (await send(session, query)).json()).trip; })} />
-      <button type="button" className="secondary" onClick={back} disabled={busy}>Kembali ke ringkasan</button>
+      <div className="bbm-buttons operation-form-actions">
+        <button type="button" className="secondary" onClick={back} disabled={busy}>Kembali ke ringkasan</button>
+      </div>
     </section>}
-    {step === "cancel" && trip && <div className="bbm-buttons">
+
+    {step === "cancel" && trip && <MessageStrip tone="critical" title="Konfirmasi pembatalan penugasan" actions={
+      <div className="bbm-buttons">
+        <button type="button" className="secondary" onClick={back} disabled={busy}>Kembali ke ringkasan</button>
+        <button type="button" className="negative-btn" disabled={busy} onClick={async () => {
+          await process({ operation: "cancel", revision: trip.revision });
+          setStep("overview");
+        }}>Ya, batalkan penugasan</button>
+      </div>
+    }>
       <p>Batalkan penugasan {trip.driverName} untuk {trip.plate}?</p>
-      <button type="button" className="secondary" onClick={back} disabled={busy}>Kembali ke ringkasan</button>
-      <button type="button" className="primary" disabled={busy} onClick={async () => {
-        await process({ operation: "cancel", revision: trip.revision });
-        setStep("overview");
-      }}>Ya, batalkan penugasan</button>
+    </MessageStrip>}
+
+    {step === "overview" && <div className="operation-overview-footer">
+      <button type="button" className="ghost-btn operation-refresh" disabled={busy}
+        onClick={() => guard(() => load(undefined, true))}>
+        <FioriIcon name="refresh" size={15} />
+        <span>Muat ulang status</span>
+      </button>
     </div>}
-    {step === "overview" && <button type="button" className="secondary operation-refresh" disabled={busy}
-      onClick={() => guard(() => load(undefined, true))}>Muat ulang status</button>}
   </div>;
 }
 
@@ -546,16 +655,19 @@ function OperationMaster({ session, children }) {
     }).catch(cause => { if (active) setError(cause.message); });
     return () => { active = false; };
   }, [session.access_token, attempt]);
-  if (error) return <div><p className="error" role="alert">{error}</p>
-    <button type="button" className="secondary" onClick={() => setAttempt(old => old + 1)}>Coba lagi</button></div>;
-  return master ? children(master) : <p role="status">Memuat master BBM…</p>;
+  if (error) return <MessageStrip tone="negative" role="alert" actions={
+    <button type="button" className="secondary" onClick={() => setAttempt(old => old + 1)}>Coba lagi</button>
+  }>{error}</MessageStrip>;
+  return master ? children(master) : <div className="load-state">
+    <p role="status">Memuat master BBM…</p>
+    <div className="loading-lines" aria-hidden="true"><span /><span /></div>
+  </div>;
 }
 
 function CompleteForm({ row, session, onDone, onBack, busy, onSaving }) {
   const { error, save } = useSave(session, onSaving, onDone);
-  return <section className="bbm-inset" aria-labelledby="bbm-entry-title">
-    <h2 id="bbm-entry-title">Lengkapi SAP · {row.notif}</h2>
-    <p>Perbarui nomor order dan status dari SAP untuk notifikasi ini.</p>
+  return <section className="bbm-inset" aria-label={"Lengkapi SAP " + row.notif}>
+    <p>Perbarui nomor order dan status dari SAP untuk notifikasi <strong>{row.notif}</strong>.</p>
     <form className="bbm-form" onSubmit={(event) => {
       event.preventDefault();
       if (busy) return;
@@ -567,7 +679,7 @@ function CompleteForm({ row, session, onDone, onBack, busy, onSaving }) {
         <label>Nomor order<input name="order" defaultValue={row.sap_order} pattern="[0-9]{5,20}" inputMode="numeric" /></label>
         <label>Status SAP<input name="sapStatus" defaultValue={row.sap_status} maxLength={50} /></label>
       </fieldset>
-      {error && <p className="error" role="alert">{error}</p>}
+      {error && <MessageStrip tone="negative" role="alert">{error}</MessageStrip>}
       <FormActions busy={busy} onBack={onBack} label="Simpan perubahan" />
     </form>
   </section>;
@@ -588,7 +700,7 @@ export default function BbmOperation({ session, operation, opener, onClose, onCh
   useLayoutEffect(() => {
     const node = dialog.current;
     node.showModal();
-    title.current.focus();
+    title.current?.focus();
     return () => {
       node.close();
       if (opener?.isConnected) opener.focus({ preventScroll: true });
@@ -609,32 +721,36 @@ export default function BbmOperation({ session, operation, opener, onClose, onCh
     onCancel={event => { event.preventDefault(); guard(onClose); }}>
     <div className="operation-layout">
       <header className="operation-header">
-        <div><h2 id="operation-title" ref={title} tabIndex={-1}>{caption}</h2>
+        <div>
+          <h2 id="operation-title" ref={title} tabIndex={-1}>{caption}</h2>
           {!manual && operation.row.data.description && <p>{operation.row.data.description}</p>}
         </div>
         <button type="button" className="secondary" disabled={busy} onClick={() => guard(onClose)}>Tutup</button>
       </header>
       {pendingExit && <div className="operation-discard" role="alert">
-        <strong>Perubahan belum disimpan.</strong>
-        <div className="bbm-buttons">
-          <button type="button" ref={discard} className="primary" onClick={() => {
-            setPendingExit(null);
-            title.current.focus();
-          }}>Lanjut mengisi</button>
-          <button type="button" className="secondary" onClick={() => {
-            dirty.current = false;
-            setPendingExit(null);
-            pendingExit();
-          }}>Buang perubahan</button>
-        </div>
+        <MessageStrip tone="critical" title="Perubahan belum disimpan." actions={
+          <div className="bbm-buttons">
+            <button type="button" ref={discard} className="primary" onClick={() => {
+              setPendingExit(null);
+              title.current?.focus();
+            }}>Lanjut mengisi</button>
+            <button type="button" className="secondary" onClick={() => {
+              dirty.current = false;
+              setPendingExit(null);
+              pendingExit();
+            }}>Buang perubahan</button>
+          </div>
+        } />
       </div>}
       <div className="operation-body" inert={Boolean(pendingExit)} aria-busy={busy}
         onChangeCapture={event => {
           if (event.target.matches("input:not([type=search]), select, textarea")) dirty.current = true;
         }}>
-        {manual ? manualReceipt ? <p className="operation-success" role="status">
-          Penyaluran tersimpan · Notifikasi {manualReceipt.notif}
-        </p> : <OperationMaster session={session}>{metadata =>
+        {manual ? manualReceipt ? <MessageStrip tone="positive" title="Penyaluran tersimpan" actions={
+          <button type="button" className="primary" onClick={onClose}>Selesai</button>
+        }>
+          <p>Notifikasi <strong className="mono-inline">{manualReceipt.notif}</strong> berhasil dicatat.</p>
+        </MessageStrip> : <OperationMaster session={session}>{metadata =>
           <RealizationForm session={session} metadata={metadata} busy={busy} onSaving={setBusy}
             onBack={() => guard(onClose)} onDone={(_reply, transaction) => {
               dirty.current = false;
