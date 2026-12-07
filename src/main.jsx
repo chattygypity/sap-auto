@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { supabase } from "./supabase.js";
+import { accountRoute, passwordLinkClient, supabase } from "./supabase.js";
 import DashboardPage from "./Dashboard.jsx";
 import ExportPage from "./ExportPage.jsx";
 import Bbm from "./Bbm.jsx";
 import Iw29 from "./Iw29.jsx";
 import AdminData, { requestAdminData } from "./AdminData.jsx";
+import UserAccounts, { requestAccounts } from "./UserAccounts.jsx";
+import AccountPassword from "./AccountPassword.jsx";
 import { FioriIcon, MessageStrip } from "./FioriUI.jsx";
 import "./style.css";
 
@@ -48,6 +50,7 @@ function Login() {
       <label>Email<input name="email" type="email" autoComplete="username" placeholder="nama@perusahaan.co.id" required /></label>
       <label>Kata sandi<input name="password" type="password" autoComplete="current-password" required /></label>
       <button className="primary login-submit" disabled={busy}>{busy ? "Memeriksa…" : "Masuk"}</button>
+      <a href="/?auth=forgot">Lupa kata sandi</a>
     </form>
     <div className="login-footer">
       <p>Pengemudi kendaraan operasional?</p>
@@ -59,10 +62,11 @@ function Login() {
   </section>;
 }
 
-const moduleLabels = { dashboard: "Dashboard", iw29: "IW29", export: "Ekspor SAP", bbm: "Laporan BBM", admin: "Administrasi" };
+const moduleLabels = { dashboard: "Dashboard", iw29: "IW29", export: "Ekspor SAP", bbm: "Laporan BBM",
+  admin: "Administrasi", accounts: "Pengguna & Akses" };
 const roleNames = { reviewer: "Reviewer", operator: "Operator" };
 
-function UserMenu({ session, role, workflowAdmin, dataAdmin }) {
+function UserMenu({ session, role, workflowAdmin, dataAdmin, accountAdmin }) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef(null);
   const email = session.user.email ?? "";
@@ -102,8 +106,10 @@ function UserMenu({ session, role, workflowAdmin, dataAdmin }) {
         <strong className="account-popover-email">{email}</strong>
         {roleLabel && <span className="account-role-pill">{roleLabel}</span>}
         {dataAdmin && <span className="account-role-pill">Admin Data</span>}
+        {accountAdmin && <span className="account-role-pill">Admin Akun</span>}
       </div>
       <div className="account-popover-divider" />
+      <a role="menuitem" href="/?auth=change" className="account-change-password">Ganti kata sandi</a>
       <button
         type="button"
         role="menuitem"
@@ -117,7 +123,7 @@ function UserMenu({ session, role, workflowAdmin, dataAdmin }) {
   </div>;
 }
 
-function AppHeader({ session, role, workflowAdmin, dataAdmin, section, onNavigate }) {
+function AppHeader({ session, role, workflowAdmin, dataAdmin, accountAdmin, section, onNavigate }) {
   return <header className="app-header" data-section={section}>
     <div className="top">
       <div className="brand">
@@ -126,7 +132,8 @@ function AppHeader({ session, role, workflowAdmin, dataAdmin, section, onNavigat
       </div>
       {session && <nav className="app-nav" aria-label="Navigasi utama">
         {Object.entries(moduleLabels)
-          .filter(([key]) => key === "admin" ? dataAdmin : role && (key !== "export" || role === "reviewer"))
+          .filter(([key]) => key === "admin" ? dataAdmin : key === "accounts" ? accountAdmin
+            : role && (key !== "export" || role === "reviewer"))
           .map(([key, label]) =>
             <button type="button" key={key} aria-current={section === key ? "page" : undefined}
               onClick={() => onNavigate(key)}><span>{label}</span></button>)}
@@ -136,7 +143,8 @@ function AppHeader({ session, role, workflowAdmin, dataAdmin, section, onNavigat
           <FioriIcon name="external" size={15} />
           <span>PWA Odometer</span>
         </a>
-        <UserMenu session={session} role={role} workflowAdmin={workflowAdmin} dataAdmin={dataAdmin} />
+        <UserMenu session={session} role={role} workflowAdmin={workflowAdmin}
+          dataAdmin={dataAdmin} accountAdmin={accountAdmin} />
       </div>}
     </div>
   </header>;
@@ -148,19 +156,27 @@ function Dashboard({ session }) {
   const [revision, setRevision] = useState(0);
   const [accessInfo, setAccessInfo] = useState({ role: "", workflowAdmin: false });
   const [dataAdmin, setDataAdmin] = useState(null);
+  const [accountAdmin, setAccountAdmin] = useState(null);
   const [bbmContext, setBbmContext] = useState(null);
   const main = useRef(null);
   const moveFocus = useRef(false);
   const { role, workflowAdmin } = accessInfo;
   let activeSection = section;
-  if ((section === "export" && role !== "reviewer") || (section === "admin" && !dataAdmin)) activeSection = "dashboard";
-  if (dataAdmin && !role) activeSection = "admin";
+  if ((section === "export" && role !== "reviewer") || (section === "admin" && !dataAdmin)
+      || (section === "accounts" && !accountAdmin)) activeSection = "dashboard";
+  if (!role && activeSection !== "admin" && activeSection !== "accounts") {
+    activeSection = dataAdmin ? "admin" : accountAdmin ? "accounts" : activeSection;
+  }
 
   useEffect(() => {
     const controller = new AbortController();
     requestAdminData(session.access_token, null, controller.signal).then(
       access => { if (!controller.signal.aborted) setDataAdmin(access.allowed === true); },
       () => { if (!controller.signal.aborted) setDataAdmin(false); }
+    );
+    requestAccounts(session.access_token, null, controller.signal).then(
+      access => { if (!controller.signal.aborted) setAccountAdmin(access.allowed === true); },
+      () => { if (!controller.signal.aborted) setAccountAdmin(false); }
     );
     return () => controller.abort();
   }, [session.access_token]);
@@ -193,18 +209,20 @@ function Dashboard({ session }) {
 
   const refreshIw29 = useCallback(() => setRevision((old) => old + 1), []);
   return <>
-    <AppHeader session={session} role={role} workflowAdmin={workflowAdmin} dataAdmin={dataAdmin}
+    <AppHeader session={session} role={role} workflowAdmin={workflowAdmin}
+      dataAdmin={dataAdmin} accountAdmin={accountAdmin}
       section={activeSection} onNavigate={navigate} />
     <main ref={main} tabIndex={-1} className="app-main">
       {activeSection === "dashboard" && <DashboardPage session={session} ready={Boolean(role)} onOpenBbm={openBbm} />}
       <Iw29 session={session} revision={revision} onRole={handleRole} hidden={activeSection !== "iw29"}
-        allowOdoRedirect={dataAdmin === false} />
+        allowOdoRedirect={dataAdmin === false && accountAdmin === false} />
       {role === "reviewer" && <ExportPage hidden={activeSection !== "export"} session={session}
         supabase={supabase} onImport={refreshIw29} />}
       {activeSection === "bbm" && <Bbm session={session} initialContext={bbmContext} />}
       {activeSection === "admin" && <AdminData session={session} supabase={supabase} onChange={refreshIw29}
         onOpenExport={role === "reviewer" ? () => navigate("export") : undefined}
         onOpenReports={role ? () => navigate("bbm") : undefined} />}
+      {activeSection === "accounts" && <UserAccounts session={session} onSelfChange={() => location.reload()} />}
     </main>
   </>;
 }
@@ -217,12 +235,14 @@ function App() {
     return () => data.subscription.unsubscribe();
   }, []);
 
-  if (session) return <Dashboard key={session.user.id} session={session} />;
+  if (session && !accountRoute.mode) return <Dashboard key={session.user.id} session={session} />;
   return <>
     <AppHeader />
     <main className="entry">
       {!supabase ? <MessageStrip tone="negative" role="alert" className="entry-alert">Konfigurasi Supabase untuk aplikasi belum tersedia.</MessageStrip> :
-        session === undefined ? <section className="panel login login-loading" aria-busy="true">
+        accountRoute.mode ? <AccountPassword route={accountRoute} session={session}
+          supabase={accountRoute.mode === "finish" ? passwordLinkClient : supabase} />
+          : session === undefined ? <section className="panel login login-loading" aria-busy="true">
           <p role="status">Memeriksa sesi…</p>
           <div className="loading-lines" aria-hidden="true"><span /><span /><span /></div>
         </section> : <Login />}

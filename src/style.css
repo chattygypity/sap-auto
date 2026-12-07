@@ -576,6 +576,22 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .admin-sheet-summary { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; }
 .admin-sheet-table table { min-width: 43rem; }
 .admin-sheet-table caption { text-align: left; font-weight: 700; padding-block: .625rem; }
+.account-change-password { display: block; padding: .625rem .75rem; }
+.account-password-form { margin-top: 1rem; }
+.account-editor, .account-editor form { display: grid; gap: 1rem; }
+.account-editor fieldset {
+  display: grid;
+  gap: .875rem;
+  margin: 0;
+  padding: .875rem;
+  min-width: 0;
+  border: 1px solid var(--sap-border);
+  border-radius: var(--radius-panel);
+}
+.account-editor legend { padding-inline: .375rem; font-weight: 700; }
+.account-editor label:not(.account-check) { display: grid; gap: .375rem; }
+.account-editor select { max-width: 25rem; width: 100%; }
+.account-editor .account-check { display: flex; align-items: center; gap: .5rem; }
 
 /* IconTabBar */
 .report-tabs {

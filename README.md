@@ -60,6 +60,25 @@ Terapkan migrasi `20261207160254_admin_sheet_refresh.sql` untuk mengaktifkan pen
 
 - Pilih JSON, tekan **Periksa snapshot**, dan bandingkan jumlah transaksi, liter, dan rupiah per bulan dengan salinan aktif. Tinjau benturan nomor notifikasi atau order dengan realisasi pilot. Tekan **Aktifkan salinan** setelah pemeriksaan. Jika salinan aktif atau jumlah benturan berubah, periksa ulang sebelum mencoba lagi. Simpan file snapshot di lokasi terbatas.
 
+## Pengguna dan akses
+
+Terapkan migrasi `20261207162106_account_administration.sql`. Pengelola database dapat menunjuk Admin Akun pertama dari akun email yang sudah terverifikasi:
+
+```sql
+insert into public.account_admin_members (user_id)
+select id from auth.users
+where lower(email) = lower('<email Admin Akun>') and email_confirmed_at is not null
+on conflict (user_id) do nothing;
+```
+
+Buka **Pengguna & Akses** untuk mengundang pengguna, mencari akun, dan mengatur peran. Setelah undangan terkirim, pilih akun pada daftar dan tentukan aksesnya. Untuk Odometer, pilih pengemudi dari master BBM atau beri peran Admin Sarana BBM, lalu aktifkan aksesnya. Peran IW29 dan Admin Akun berlaku pada proyek Supabase. Peran Admin Data dan Odometer mengikuti `IW29_SAP_SOURCE`. Perubahan peran tercatat di `account_access_events`.
+
+Pengguna dapat membuka **Lupa kata sandi** dari login SAP-AUTO atau Odometer dan menggunakan **Ganti kata sandi** dari menu akun setelah masuk. Admin Akun dapat meminta tautan reset dikirim ke email akun terverifikasi. Pengguna menetapkan kata sandi melalui tautan Supabase Auth.
+
+Tambahkan URL `https://<domain-aplikasi>/?auth=finish` pada **Authentication → URL Configuration → Redirect URLs** untuk setiap lingkungan. Untuk branch Preview Administrasi, gunakan `https://sap-auto-git-preview-admin-data-sap-24ee.vercel.app/?auth=finish`. Fungsi server menggunakan URL branch Vercel untuk Preview dan domain proyek untuk produksi. Tetapkan `SAP_AUTO_ACCOUNT_ORIGIN` jika undangan dan reset yang dikirim admin perlu memakai domain lain yang sudah diizinkan.
+
+Konfigurasi SMTP khusus di Supabase untuk pengiriman ke pengguna di luar tim proyek. Uji undangan dan pemulihan dengan kotak surat yang dikuasai pengelola. [Redirect URLs](https://supabase.com/docs/guides/auth/redirect-urls) · [SMTP Supabase Auth](https://supabase.com/docs/guides/auth/auth-smtp)
+
 ## PWA Odometer
 
 Buka **Odometer** atau halaman `/odometer/` pada deployment SAP-AUTO. Aplikasi HTTPS dapat dipasang dari menu browser ponsel. Driver yang sudah pernah masuk dan membuka penugasan dapat mengambil foto awal dan akhir saat offline. Foto menunggu di IndexedDB dan dikirim dalam urutan pengambilan saat aplikasi kembali terhubung dengan akun yang sama. Data situs yang dihapus dari browser ikut menghapus antrean lokal.

@@ -310,6 +310,7 @@ async function refresh() {
 function renderLogin(message) {
   $('refresh').hidden = true;
   $('logout').hidden = !session;
+  $('change-password').hidden = !session;
   $('sap-auto-link').hidden = true;
   $('mode').hidden = true;
   delete document.body.dataset.odoView;
@@ -330,6 +331,9 @@ function renderLogin(message) {
       const { error } = await supabase.auth.signInWithPassword(values);
       if (error) throw new Error('Email atau kata sandi tidak bisa diverifikasi.');
     }, email, password));
+    const recoveryLink = el('a', 'Lupa kata sandi');
+    recoveryLink.href = '/?auth=forgot';
+    panel.append(recoveryLink);
   }
   screen.replaceChildren(panel);
 }
@@ -343,6 +347,7 @@ function render() {
   $('connection').textContent = online ? 'Terhubung' : pendingCount ? `Offline · ${pendingCount} antre` : 'Offline';
   $('refresh').hidden = false;
   $('logout').hidden = false;
+  $('change-password').hidden = false;
   $('sap-auto-link').hidden = !actor.admin || mode === 'driver';
   $('connection').dataset.state = online ? 'online' : 'offline';
   $('page-title').textContent = mode === 'admin' ? 'Panel Odometer' : 'Perjalanan saya';

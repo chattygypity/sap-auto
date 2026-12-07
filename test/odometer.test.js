@@ -73,7 +73,7 @@ test("penugasan, pemulihan unggah foto privat, tinjauan, dan tautan BBM terverif
   const sql = new PGlite();
   try {
     await sql.exec("create role anon; create role authenticated; create role service_role bypassrls; " +
-      "create schema auth; create table auth.users(id uuid primary key); create schema storage; " +
+      "create schema auth; create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz,invited_at timestamptz,banned_until timestamptz,is_anonymous boolean default false); create schema storage; " +
       "create table storage.buckets(id text primary key,name text,public bool,file_size_limit int,allowed_mime_types text[]);");
     for (const file of (await readdir(folder)).filter((name) => name.endsWith(".sql")).sort()) {
       await sql.exec(await readFile(new URL(file, folder), "utf8"));

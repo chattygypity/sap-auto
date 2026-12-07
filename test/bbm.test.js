@@ -22,7 +22,7 @@ test("salinan lengkap, laporan historis, penyaluran pilot, dan pelengkapan SAP",
   const db = new PGlite();
   try {
     await db.exec("create role anon; create role authenticated; create role service_role bypassrls; " +
-      "create schema auth; create table auth.users(id uuid primary key); create schema storage; " +
+      "create schema auth; create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz,invited_at timestamptz,banned_until timestamptz,is_anonymous boolean default false); create schema storage; " +
       "create table storage.buckets(id text primary key,name text,public bool,file_size_limit int,allowed_mime_types text[]);");
     for (const name of (await readdir(dir)).filter((name)=>name.endsWith(".sql")).sort()) {
       await db.exec(await readFile(new URL(name,dir),"utf8"));
