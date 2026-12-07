@@ -14,6 +14,8 @@ async function list(db, source, params, { userId, role, workflowAdmin }) {
     if (receipt !== null) {
       if (!UUID.test(receipt)) throw new HttpError(400, "ID tanda terima tidak valid.");
       query.eq("id", receipt);
+    } else {
+      query.is("archived_at", null);
     }
     const rows = checked(await query.order("imported_at", { ascending: false }).order("id").range(offset, offset + PAGE_SIZE));
     return { rows: rows.slice(0, PAGE_SIZE), more: rows.length > PAGE_SIZE, role };

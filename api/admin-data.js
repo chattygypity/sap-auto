@@ -14,8 +14,24 @@ function dateParam(params, name) {
 }
 
 export async function adminDataRequest(req, db, source) {
-  if (req.method !== "GET") throw new HttpError(405, "Metode tidak tersedia.");
+  if (req.method !== "GET" && req.method !== "POST") throw new HttpError(405, "Metode tidak tersedia.");
   const userId = await authenticatedUser(req, db, "Masuk untuk membuka Administrasi.");
+  if (req.method === "POST") {
+    const { action, kind, id, requestId, reason, demo } = req.body ?? {};
+    if ((action !== "archive" && action !== "restore") || typeof id !== "string" || !UUID.test(id)
+        || typeof reason !== "string" || !reason.trim() || reason.trim().length > 250) {
+      throw new HttpError(400, "Pilih data dan isi alasan maksimal 250 karakter.");
+    }
+    if (action === "archive" && ((kind !== "imports" && kind !== "trips")
+        || typeof requestId !== "string" || !UUID.test(requestId) || demo !== true)) {
+      throw new HttpError(400, "Konfirmasikan bahwa data yang dipilih berasal dari demo.");
+    }
+    return checked(await db.rpc("admin_data_change", {
+      p_source: source, p_actor: userId, p_action: action, p_kind: action === "archive" ? kind : null,
+      p_id: id, p_request: action === "archive" ? requestId : null, p_reason: reason.trim(), p_demo: demo === true
+    }));
+  }
+
   const params = new URL(req.url, "http://localhost").searchParams;
   const kind = params.get("kind");
   if (kind === null) {
@@ -31,17 +47,19 @@ export async function adminDataRequest(req, db, source) {
   if (!/^\d{1,7}$/.test(page)) throw new HttpError(400, "Nomor halaman tidak valid.");
   const id = params.get("id");
   if (id !== null && !UUID.test(id)) throw new HttpError(400, "ID data tidak valid.");
-
-  return checked(await db.rpc("admin_data_preview", {
-    p_source: source, p_actor: userId, p_kind: kind,
-    p_from: id ? null : from, p_to: id ? null : to, p_offset: id ? 0 : Number(page) * pageSize, p_id: id
+  const scope = { p_source: source, p_actor: userId, p_kind: kind };
+  if (id) return checked(await db.rpc("admin_data_preview", {
+    ...scope, p_from: null, p_to: null, p_offset: 0, p_id: id
+  }));
+  return checked(await db.rpc("admin_data_list", {
+    ...scope, p_from: from, p_to: to, p_offset: Number(page) * pageSize, p_archive: params.get("view") === "archive"
   }));
 }
 
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "private, no-store");
   res.setHeader("Vary", "Authorization");
-  if (req.method !== "GET") res.setHeader("Allow", "GET");
+  if (req.method !== "GET" && req.method !== "POST") res.setHeader("Allow", "GET, POST");
   try {
     const { db, source } = serverContext();
     return res.status(200).json(await adminDataRequest(req, db, source));

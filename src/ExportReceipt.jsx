@@ -9,11 +9,13 @@ const time = new Intl.DateTimeFormat("id-ID", {
 export function ReceiptSummary({ receipt }) {
   return <div className="receipt">
     <div className="receipt-head">
-      <strong>{receipt.already ? "File sudah pernah diimpor" : "Impor selesai"}</strong>
+      <strong>{receipt.archived_at ? "Batch IW29 diarsipkan"
+        : receipt.already ? "File sudah pernah diimpor" : "Impor selesai"}</strong>
       <p>{receipt.file_name}</p>
       {receipt.imported_at && <small>Diimpor {time.format(new Date(receipt.imported_at))} WITA</small>}
       {receipt.id && <small className="receipt-id mono-inline">Tanda terima {receipt.id}</small>}
     </div>
+    {receipt.archived_at && <p>Admin Data dapat memulihkan batch ini dari Administrasi.</p>}
     <dl>{Object.entries(counts).map(([key, label]) =>
       <div key={key}><dt>{label}</dt><dd className="numeric">{receipt.counts[key]}</dd></div>)}</dl>
   </div>;

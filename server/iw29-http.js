@@ -4,7 +4,7 @@ import { InvalidWorkbook, MAX_BYTES, parseWorkbook, reportMetadata } from "./iw2
 
 const BUCKET = "iw29-private";
 export const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-export const RECEIPT = "id,file_name,selected_on,exported_at,imported_at,counts";
+export const RECEIPT = "id,file_name,selected_on,exported_at,imported_at,counts,archived_at";
 
 export function serverContext() {
   const { VITE_SUPABASE_URL: url, SUPABASE_SECRET_KEY: secret, IW29_SAP_SOURCE: source = "iw29" } = process.env;
@@ -42,8 +42,9 @@ export function checked(result) {
 }
 
 function displayReceipt(receipt) {
-  const { id, file_name, selected_on, exported_at, imported_at, counts, already } = receipt;
-  return { id, file_name, selected_on, exported_at, imported_at, counts, already: Boolean(already) };
+  const { id, file_name, selected_on, exported_at, imported_at, counts, already, archived_at } = receipt;
+  return { id, file_name, selected_on, exported_at, imported_at, counts, already: Boolean(already),
+    ...(archived_at && { archived_at }) };
 }
 
 export async function authenticatedUser(req, db, message) {

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { FioriIcon, MessageStrip, ObjectStatus } from "./FioriUI.jsx";
+import { FioriIcon, MessageBox, MessageStrip, ObjectStatus } from "./FioriUI.jsx";
 
 const entityLabels = { imports: "Batch IW29", trips: "Trip Odometer" };
 const tripStatuses = {
@@ -17,22 +17,24 @@ const linkedMetrics = {
 };
 const number = new Intl.NumberFormat("id-ID");
 const day = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeZone: "Asia/Makassar" });
+const time = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Makassar" });
 const displayDate = (value) => value ? day.format(new Date(value + "T00:00:00+08:00")) : "—";
 
-export async function requestAdminData(token, params, signal) {
+export async function requestAdminData(token, params, signal, data) {
   const url = "/api/admin-data" + (params ? "?" + new URLSearchParams(params) : "");
   const response = await fetch(url, {
-    headers: { Authorization: "Bearer " + token }, cache: "no-store", signal
+    headers: { Authorization: "Bearer " + token, ...(data && { "Content-Type": "application/json" }) },
+    cache: "no-store", signal, ...(data && { method: "POST", body: JSON.stringify(data) })
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(payload.error ?? "Inventaris belum dapat dimuat.");
   return payload;
 }
 
-function Impact({ kind, report }) {
+function Impact({ kind, report, onArchive }) {
   const { target, counts, realizations } = report;
-  const hasRelatedData = counts.requests || counts.trips > (kind === "trips" ? 1 : 0)
-    || counts.realizations || counts.sheetRows || counts.openTrips || counts.pendingPhotos;
+  const linkedBbm = counts.requests || counts.realizations || counts.sheetRows;
+  const activeTrip = kind === "trips" && (["WAITING", "ACTIVE"].includes(target.status) || counts.pendingPhotos > 0);
   const metrics = kind === "imports" ? { ...importMetrics, ...linkedMetrics } : linkedMetrics;
   return <>
     <div className="admin-impact-target">
@@ -40,8 +42,10 @@ function Impact({ kind, report }) {
       <span>{displayDate(target.day)}{target.status && " · " + tripStatuses[target.status]}</span>
       <code>{target.id}</code>
     </div>
-    {hasRelatedData ? <MessageStrip tone="critical" title="Periksa data terkait">
-      <p>Tinjau permintaan, transaksi, dan perjalanan terkait sebelum menentukan data yang bisa dibersihkan.</p>
+    {linkedBbm || activeTrip ? <MessageStrip tone="critical" title="Arsip diblokir">
+      <p>{linkedBbm
+        ? "Data terkait permintaan BBM, realisasi Supabase, atau riwayat penyaluran di Sheets."
+        : "Tuntaskan trip dan unggahan foto sebelum mengarsipkan."}</p>
     </MessageStrip> : <MessageStrip title="Konfirmasi asal data">
       <p>Cocokkan ID ini dengan catatan pengujian untuk memastikan bahwa data berasal dari demo.</p>
     </MessageStrip>}
@@ -61,20 +65,52 @@ function Impact({ kind, report }) {
         </tr>)}</tbody>
       </table>
     </div>}
+    {!linkedBbm && !activeTrip && <div className="fiori-header-actions">
+      <button className="secondary" type="button" onClick={() => onArchive(target)}>Arsipkan data demo</button>
+    </div>}
   </>;
 }
 
-export default function AdminData({ session }) {
+function ArchiveList({ rows, kind, onRestore }) {
+  return <div className="scroll admin-data-table" tabIndex={0} aria-label="Riwayat arsip">
+    <table>
+      <thead><tr><th>Data</th><th>Diarsipkan (WITA)</th><th>Alasan</th><th>Status</th><th>Tindakan</th></tr></thead>
+      <tbody>{rows.map(row => <tr key={row.archiveId}>
+        <td><strong>{row.label}{row.plate && " · " + row.plate}</strong><br />
+          <small>{displayDate(row.day)} · {kind === "imports"
+            ? number.format(row.counts.versions) + " versi IW29" : number.format(row.counts.photos) + " file foto"}</small>
+        </td>
+        <td className="nowrap-cell">{time.format(new Date(row.archivedAt))}</td>
+        <td>{row.archiveReason}{row.restoreReason && <p>Pemulihan — {row.restoreReason}</p>}</td>
+        <td>{row.restoredAt ? <><ObjectStatus tone="positive">Dipulihkan</ObjectStatus>
+          <div><small>{time.format(new Date(row.restoredAt))} WITA</small></div></>
+          : <ObjectStatus>Diarsipkan</ObjectStatus>}</td>
+        <td>{!row.restoredAt && <button type="button" className="secondary"
+          aria-label={"Pulihkan " + row.label} onClick={() => onRestore(row)}>Pulihkan</button>}</td>
+      </tr>)}</tbody>
+    </table>
+  </div>;
+}
+
+export default function AdminData({ session, onChange }) {
   const [kind, setKind] = useState("imports");
   const [filters, setFilters] = useState({ from: "", to: "" });
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState("");
+  const [archiveView, setArchiveView] = useState(false);
+  const [pending, setPending] = useState(null);
+  const [reason, setReason] = useState("");
+  const [confirmedDemo, setConfirmedDemo] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [actionError, setActionError] = useState("");
+  const [notice, setNotice] = useState("");
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState(null);
   const heading = useRef(null);
   const focusHeading = useRef(false);
   const token = session.access_token;
-  const query = new URLSearchParams(selected ? { kind, id: selected } : { kind, ...filters, page }).toString();
+  const query = new URLSearchParams(selected ? { kind, id: selected }
+    : { kind, ...filters, page, ...(archiveView && { view: "archive" }) }).toString();
   const current = result?.query === query ? result : null;
 
   useEffect(() => {
@@ -107,15 +143,59 @@ export default function AdminData({ session }) {
     setRetry(value => value + 1);
   }
 
+  function changeView(archived) {
+    if (archived === archiveView && !selected) return;
+    setArchiveView(archived);
+    setPage(0);
+    select("");
+  }
+
+  function startChange(action, row) {
+    setReason("");
+    setConfirmedDemo(false);
+    setActionError("");
+    setPending(action === "archive"
+      ? { action, kind, id: row.id, label: row.label, requestId: crypto.randomUUID() }
+      : { action, id: row.archiveId, label: row.label });
+  }
+
+  async function submitChange() {
+    if (!pending || saving) return;
+    const { label, ...request } = pending;
+    setSaving(true);
+    setActionError("");
+    try {
+      const saved = await requestAdminData(token, null, undefined, { ...request, reason, demo: confirmedDemo });
+      setNotice(pending.action === "restore" || saved.restored
+        ? label + " sudah dipulihkan." : label + " dipindahkan ke Arsip.");
+      setPending(null);
+      changeView(true);
+      setResult(null);
+      setRetry(value => value + 1);
+      onChange();
+    } catch (error) {
+      setActionError(error.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const archiving = pending?.action === "archive";
+
   return <section aria-labelledby="admin-data-title">
     <div className="fiori-page-header">
       <div className="page-width fiori-header-top">
         <div><h1 id="admin-data-title">Administrasi</h1>
-          <p className="page-subtitle">Inventaris data IW29 dan Odometer · Akses baca-saja</p>
+          <p className="page-subtitle">Inventaris dan arsip data IW29 serta Odometer</p>
         </div>
       </div>
+      <nav className="page-width report-tabs page-header-tabs" aria-label="Tampilan Administrasi">
+        <button type="button" aria-pressed={!archiveView} onClick={() => changeView(false)}>Data aktif</button>
+        <button type="button" aria-pressed={archiveView} onClick={() => changeView(true)}>Arsip</button>
+      </nav>
     </div>
     <div className="page-width workspace-body">
+      {notice && <MessageStrip tone="positive">{notice}</MessageStrip>}
       {!selected && <form className="panel admin-data-filters" onSubmit={search}>
         <label>Jenis data<select name="kind" defaultValue={kind}>
           {Object.entries(entityLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
@@ -129,7 +209,7 @@ export default function AdminData({ session }) {
           {selected && <button className="secondary" type="button" onClick={() => select("")}>
             <FioriIcon name="back" /> Kembali ke daftar
           </button>}
-          <h2 ref={heading} tabIndex={-1}>{selected ? "Lihat dampak" : entityLabels[kind]}</h2>
+          <h2 ref={heading} tabIndex={-1}>{selected ? "Lihat dampak" : archiveView ? "Arsip " + entityLabels[kind] : entityLabels[kind]}</h2>
         </div>
         {!current && <p role="status">Memuat…</p>}
         {current?.error && <MessageStrip tone="negative" actions={<button type="button" className="secondary" onClick={() => {
@@ -137,10 +217,11 @@ export default function AdminData({ session }) {
           setRetry(value => value + 1);
         }}>Coba lagi</button>}>{current.error}</MessageStrip>}
         {current?.data && (selected
-          ? <Impact kind={kind} report={current.data} />
+          ? <Impact kind={kind} report={current.data} onArchive={row => startChange("archive", row)} />
           : <>
             {current.data.rows.length === 0 ? <p>Tidak ada data untuk filter ini.</p> :
-              <div className="scroll admin-data-table" tabIndex={0} aria-label={entityLabels[kind]}>
+              archiveView ? <ArchiveList kind={kind} rows={current.data.rows} onRestore={row => startChange("restore", row)} />
+                : <div className="scroll admin-data-table" tabIndex={0} aria-label={entityLabels[kind]}>
                 <table>
                   <thead><tr>
                     <th>{kind === "imports" ? "File ekspor" : "Pengemudi"}</th>
@@ -169,5 +250,24 @@ export default function AdminData({ session }) {
           </>)}
       </section>
     </div>
+    <MessageBox open={Boolean(pending)} busy={saving} tone={archiving ? "critical" : "info"}
+      title={archiving ? "Arsipkan data demo" : "Pulihkan data"}
+      message={archiving
+        ? "Pindahkan " + pending?.label + " dari data aktif ke Arsip. File bukti tersedia untuk pemulihan."
+        : "Kembalikan " + pending?.label + " ke data aktif."}
+      confirmLabel={archiving ? "Arsipkan" : "Pulihkan"}
+      confirmDisabled={!reason.trim() || (archiving && !confirmedDemo)}
+      onCancel={() => setPending(null)} onConfirm={submitChange}>
+      <div className="admin-data-confirm">
+        <label>{archiving ? "Alasan pengarsipan" : "Alasan pemulihan"}
+          <textarea value={reason} maxLength={250} onChange={event => setReason(event.target.value)} disabled={saving} />
+        </label>
+        {archiving && <label className="admin-data-checkbox">
+          <input type="checkbox" checked={confirmedDemo} onChange={event => setConfirmedDemo(event.target.checked)} disabled={saving} />
+          Saya sudah mencocokkan data ini dengan catatan demo.
+        </label>}
+        {actionError && <MessageStrip tone="negative">{actionError}</MessageStrip>}
+      </div>
+    </MessageBox>
   </section>;
 }

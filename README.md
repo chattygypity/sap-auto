@@ -32,7 +32,7 @@ Ringkasan, tren GM, perbandingan unit kerja dan unduhan CSV tersedia per bulan s
 
 ## Administrasi data
 
-Terapkan migrasi `20261207153612_admin_data_preview.sql` pada Supabase Preview. Pengelola database memberi akses kepada akun Supabase Auth yang ditunjuk untuk dataset yang sama dengan `IW29_SAP_SOURCE`:
+Terapkan migrasi `20261207153612_admin_data_preview.sql` dan `20261207154800_admin_data_archive.sql` pada Supabase Preview. Pengelola database memberi akses kepada akun Supabase Auth yang ditunjuk untuk dataset yang sama dengan `IW29_SAP_SOURCE`:
 
 ```sql
 insert into public.admin_data_members (source, user_id)
@@ -42,7 +42,9 @@ on conflict do nothing;
 
 Setelah masuk, buka **Administrasi**, pilih **Batch IW29** atau **Trip Odometer**, lalu tekan **Lihat dampak** pada salah satu baris. Filter batch memakai tanggal pilihan SAP. Filter trip memakai tanggal mulai WITA atau tanggal penugasan jika pengambilan awal belum berlangsung.
 
-Inventaris menggunakan akses baca-saja. Gunakan ID batch atau trip untuk mencocokkan data dengan catatan demo. Angka file foto berasal dari catatan unggah di Supabase. Periksa antrean yang masih ada di perangkat melalui PWA.
+Cocokkan ID batch atau trip dengan catatan pengujian. Klik **Arsipkan data demo**, isi alasannya, dan konfirmasikan asal data. Data terkait permintaan atau transaksi BBM, trip yang masih menunggu atau berjalan, dan unggahan yang belum selesai diblokir. Angka file foto berasal dari catatan unggah di Supabase. Periksa antrean yang masih ada di perangkat melalui PWA.
+
+Buka **Arsip** dan klik **Pulihkan** untuk mengembalikan data ke daftar aktif. Arsip menyimpan alasan, waktu, dan pelaksana setiap aksi. XLSX dan foto berada di Storage privat. Tanda terima ekspor batch tetap dapat dibuka dari riwayat job. Untuk XLSX identik yang sudah diarsipkan, gunakan **Pulihkan** pada batch yang sesuai. Jika data pengganti memakai kunci versi yang sama, pemulihan ditolak dan arsip tetap tersedia.
 
 ## PWA Odometer
 

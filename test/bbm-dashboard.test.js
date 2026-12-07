@@ -61,6 +61,7 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
     const downloads = [];
     const pipelineQueries = [];
     let staleCsv = false;
+    let archive = null;
     const poolDriver = "00000000-0000-4000-8000-000000000011";
     let workflow = { requestType: null, realized: false, drivers: [{ id: poolDriver, name: trip.driver }],
       vehicles: [{ id: trip.vehicleId, plate: trip.plate }] };
@@ -76,16 +77,36 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
       const query = request.searchParams;
       if (request.pathname === "/api/admin-data") {
         assert.equal(options.headers.Authorization, "Bearer session-test");
+        if (options.method === "POST") {
+          const action = JSON.parse(options.body);
+          if (action.action === "archive") {
+            assert.equal(action.id, trip.id);
+            assert.equal(action.demo, true);
+            assert.equal(action.reason, "Trip demo");
+            archive = {
+              id: trip.id, archiveId: action.requestId, label: trip.driver, plate: trip.plate, day: "2026-12-06",
+              archivedAt: "2026-12-07T06:00:00Z", archiveReason: action.reason, counts: { photos: 2 }
+            };
+          } else {
+            assert.equal(action.id, archive.archiveId);
+            assert.equal(action.reason, "Pulihkan bukti");
+            archive.restoredAt = "2026-12-07T06:30:00Z";
+            archive.restoreReason = action.reason;
+          }
+          return Response.json({ archiveId: archive.archiveId, restored: Boolean(archive.restoredAt) });
+        }
         if (!query.has("kind")) return Response.json({ allowed: role === "data-admin" });
         assert.equal(role, "data-admin");
+        if (query.get("view") === "archive") return Response.json({ rows: archive ? [archive] : [], more: false });
         const target = query.get("kind") === "trips"
           ? { id: trip.id, label: trip.driver, day: "2026-12-06", status: "VERIFIED", plate: trip.plate }
           : { id: poolDriver, label: "IW29-uji.xlsx", day: "2026-12-06" };
         if (!query.has("id")) return Response.json({ rows: [target], more: false });
         assert.equal(query.get("id"), target.id);
+        const linked = query.get("kind") === "imports";
         return Response.json({ target, counts: { versions: 2, notifications: 1, currentCandidates: 1, exportJobs: 1,
-          requests: 1, trips: 1, openTrips: 0, photos: 2, pendingPhotos: 0, tripEvents: 1, realizations: 1, sheetRows: 0 },
-          realizations: [transaction] });
+          requests: Number(linked), trips: 1, openTrips: 0, photos: 2, pendingPhotos: 0, tripEvents: 1,
+          realizations: Number(linked), sheetRows: 0 }, realizations: linked ? [transaction] : [] });
       }
       if (request.pathname === "/api/odometer" && role === "data-admin") assert.fail("Admin Data diarahkan ke PWA");
       if (request.pathname === "/api/iw29") {
@@ -304,7 +325,8 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
     await until(() => button("Lihat dampak"));
     button("Lihat dampak").click();
     await until(() => window.document.querySelector(".admin-impact-target")?.textContent.includes("IW29-uji.xlsx"));
-    assert.match(window.document.querySelector(".admin-data-panel").textContent, /Periksa data terkait/);
+    assert.match(window.document.querySelector(".admin-data-panel").textContent, /Arsip diblokir/);
+    assert.equal(button("Arsipkan data demo"), undefined);
     assert.match(window.document.querySelector(".admin-data-panel table").textContent, /00000042/);
     assert.equal(window.document.activeElement.textContent, "Lihat dampak");
     button("Kembali ke daftar").click();
@@ -317,5 +339,28 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
     button("Lihat dampak").click();
     await until(() => window.document.querySelector(".admin-impact-target")?.textContent.includes(trip.plate));
     assert.equal(window.document.querySelector(".admin-impact-target code").textContent, trip.id);
+    button("Arsipkan data demo").click();
+    await until(() => button("Arsipkan"));
+    assert.equal(button("Arsipkan").disabled, true);
+    function fillReason(value) {
+      const field = window.document.querySelector("dialog[open] textarea");
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set.call(field, value);
+      field.dispatchEvent(new window.Event("input", { bubbles: true }));
+    }
+    fillReason("Trip demo");
+    assert.equal(button("Arsipkan").disabled, true);
+    window.document.querySelector('dialog[open] input[type="checkbox"]').click();
+    await until(() => !button("Arsipkan").disabled);
+    button("Arsipkan").click();
+    await until(() => button("Pulihkan") && !window.document.querySelector("dialog[open]"));
+    assert.match(window.document.querySelector(".admin-data-panel").textContent, /Trip demo/);
+    button("Pulihkan").click();
+    await until(() => window.document.querySelector("dialog[open] textarea"));
+    fillReason("Pulihkan bukti");
+    const confirm = window.document.querySelector("dialog[open] .fiori-msgbox-footer .primary");
+    await until(() => !confirm.disabled);
+    confirm.click();
+    await until(() => window.document.querySelector(".admin-data-panel table")?.textContent.includes("Dipulihkan"));
+    assert.match(window.document.querySelector(".admin-data-panel").textContent, /Pulihkan bukti/);
   });
 });

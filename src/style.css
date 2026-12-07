@@ -568,6 +568,10 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 }
 .admin-impact-metrics dt { color: var(--sap-text-secondary); font-size: .8125rem; }
 .admin-impact-metrics dd { margin: .25rem 0 0; font-size: 1.375rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.admin-data-confirm, .admin-data-confirm > label { display: grid; gap: .625rem; }
+.admin-data-confirm textarea { width: 100%; min-height: 4.5rem; }
+.admin-data-confirm .admin-data-checkbox { display: flex; align-items: flex-start; }
+.admin-data-confirm input[type="checkbox"] { margin-top: .1875rem; }
 
 /* IconTabBar */
 .report-tabs {

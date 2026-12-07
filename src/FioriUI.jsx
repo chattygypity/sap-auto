@@ -78,6 +78,8 @@ export function MessageBox({
   cancelLabel = "Batal",
   destructive = false,
   busy = false,
+  confirmDisabled = false,
+  children,
   onConfirm,
   onCancel
 }) {
@@ -115,12 +117,14 @@ export function MessageBox({
       </header>
       <div className="fiori-msgbox-body">
         <p id="fiori-msgbox-desc">{message}</p>
+        {children}
       </div>
       <footer className="fiori-msgbox-footer">
         <button ref={cancelRef} type="button" className="secondary" disabled={busy} onClick={onCancel}>
           {cancelLabel}
         </button>
-        <button type="button" className={destructive ? "negative-btn" : "primary"} disabled={busy} onClick={onConfirm}>
+        <button type="button" className={destructive ? "negative-btn" : "primary"}
+          disabled={busy || confirmDisabled} onClick={onConfirm}>
           {confirmLabel}
         </button>
       </footer>

@@ -202,7 +202,7 @@ function Dashboard({ session }) {
       {role === "reviewer" && <ExportPage hidden={activeSection !== "export"} session={session}
         supabase={supabase} onImport={refreshIw29} />}
       {activeSection === "bbm" && <Bbm session={session} initialContext={bbmContext} />}
-      {activeSection === "admin" && <AdminData session={session} />}
+      {activeSection === "admin" && <AdminData session={session} onChange={refreshIw29} />}
     </main>
   </>;
 }
