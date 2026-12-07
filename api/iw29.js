@@ -1,9 +1,9 @@
-import { caller, checked, HttpError, prepareImport, processUpload, RECEIPT, respondError, serverContext, UUID } from "../server/iw29-http.js";
+import { caller, checked, HttpError, prepareImport, processUpload, RECEIPT, respondError, serverContext, UUID, workflowCaller } from "../server/iw29-http.js";
 
 const PAGE_SIZE = 30;
 const SNAPSHOT = "snapshot_key,exported_at,row_number,notif,valid_notif,status,indication,reason,data";
 
-async function list(db, source, params, role) {
+async function list(db, source, params, { userId, role, workflowAdmin }) {
   const view = params.get("view") ?? "imports";
   const pageText = params.get("page") ?? "0";
   if (!/^\d{1,5}$/.test(pageText)) throw new HttpError(400, "Halaman tidak valid.");
@@ -26,6 +26,21 @@ async function list(db, source, params, role) {
       .order("row_number").order("snapshot_key").range(offset, offset + PAGE_SIZE));
     return { rows: rows.slice(0, PAGE_SIZE), more: rows.length > PAGE_SIZE, role };
   }
+  if (view === "candidate") {
+    const notif = params.get("notif") ?? "";
+    if (!/^\d{6,20}$/.test(notif)) throw new HttpError(400, "Nomor notifikasi tidak valid.");
+    const row = checked(await db.from("iw29_candidates").select(SNAPSHOT).eq("source", source)
+      .eq("valid_notif", true).eq("notif", notif).maybeSingle());
+    if (!row) throw new HttpError(404, "Notifikasi SAP tidak ditemukan.");
+    return { row, role };
+  }
+  if (view === "pipeline") {
+    if (!workflowAdmin) throw new HttpError(403, "Akses Admin Sarana BBM diperlukan.");
+    const data = checked(await db.rpc("iw29_pipeline", { p_source: source, p_actor: userId,
+      p_status: params.get("status") ?? "BBM", p_notif: params.get("notif") ?? "", p_stage: params.get("stage") ?? "ALL",
+      p_offset: offset, p_limit: PAGE_SIZE }));
+    return { ...data, role };
+  }
   if (view !== "candidates") throw new HttpError(400, "Tampilan tidak dikenal.");
   const filter = params.get("status") ?? "BBM";
   const notif = params.get("notif") ?? "";
@@ -36,7 +51,7 @@ async function list(db, source, params, role) {
   else if (["BBM", "SIAP", "TINJAU"].includes(filter)) {
     query.eq("indication", true);
     if (filter !== "BBM") query.eq("status", filter);
-  } else throw new HttpError(400, "Filter status tidak valid.");
+  } else if (filter !== "ALL") throw new HttpError(400, "Filter status tidak valid.");
   const rows = checked(await query.order("exported_at", { ascending: false })
     .order("row_number").order("snapshot_key").range(offset, offset + PAGE_SIZE));
   return { rows: rows.slice(0, PAGE_SIZE), more: rows.length > PAGE_SIZE, role };
@@ -46,8 +61,12 @@ export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
   try {
     const { db, source } = serverContext();
+    if (req.method === "GET") {
+      const access = await workflowCaller(req, db, source);
+      return res.status(200).json({ ...await list(db, source, new URL(req.url, "http://localhost").searchParams, access),
+        workflowAdmin: access.workflowAdmin });
+    }
     const { userId, role } = await caller(req, db);
-    if (req.method === "GET") return res.status(200).json(await list(db, source, new URL(req.url, "http://localhost").searchParams, role));
     if (req.method !== "POST") {
       res.setHeader("Allow", "GET, POST");
       throw new HttpError(405, "Metode tidak tersedia.");

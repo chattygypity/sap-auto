@@ -65,6 +65,18 @@ export async function caller(req, db) {
   return { userId, role };
 }
 
+export async function workflowCaller(req, db, source) {
+  const userId = await authenticatedUser(req, db, "Masuk untuk mengakses data IW29.");
+  const [membership, admin] = await Promise.all([
+    db.from("iw29_members").select("role").eq("user_id", userId).maybeSingle(),
+    db.rpc("bbm_workflow_admin", { p_source: source, p_actor: userId })
+  ]);
+  const role = checked(membership)?.role;
+  const workflowAdmin = checked(admin);
+  if (!role && !workflowAdmin) throw new HttpError(403, "Akun ini belum diberi akses IW29.");
+  return { userId, role: role || "operator", workflowAdmin };
+}
+
 export async function prepareImport(db, source, userId, body) {
   if (typeof body.name !== "string" || !Number.isInteger(body.size) || body.size < 1 || body.size > MAX_BYTES) {
     throw new HttpError(400, "Pilih file XLSX dengan ukuran maksimal 10 MiB.");

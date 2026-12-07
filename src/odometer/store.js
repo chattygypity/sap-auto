@@ -30,6 +30,21 @@ export const saveProfile = value => transact('profile', 'readwrite', store => st
 export const clearProfile = owner => transact('profile', 'readwrite', store => store.delete(owner));
 export const saveUpload = value => transact('uploads', 'readwrite', store => store.put(value));
 export const removeUpload = key => transact('uploads', 'readwrite', store => store.delete(key));
+function updateDraft(key, owner, update) {
+  return transact('uploads', 'readwrite', store => {
+    const request = store.get(key);
+    request.onsuccess = () => {
+      const draft = request.result;
+      if (draft?.owner === owner && draft.awaitingReport) update(store, draft);
+    };
+    return request;
+  });
+}
+
+export const releaseUpload = (key, owner) => updateDraft(key, owner, (store, draft) => {
+  store.put({ ...draft, awaitingReport: false });
+});
+export const discardDraft = (key, owner) => updateDraft(key, owner, store => store.delete(key));
 export async function loadUploads(owner) {
   if (!owner) return [];
   const entries = await transact('uploads', 'readonly', store => store.getAll());

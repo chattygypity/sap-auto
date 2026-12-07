@@ -24,7 +24,9 @@ Di folder hasil ekstrak paket Portable, jalankan `.\PENDAMPING-WEB.cmd --setup` 
 
 ## Realisasi dan Laporan BBM
 
-Laporan historis membaca salinan Google Sheets yang diaktifkan di Supabase setelah rekonsiliasi. Google Sheets tetap melayani realisasi yang sedang berjalan. Form dan laporan Pilot Supabase memakai transaksi yang ditetapkan khusus untuk pilot. Operator mencatat input manual. Reviewer juga bisa mencatat penyaluran dari kandidat IW29 dan melengkapi SAP_MENYUSUL. Simpan penyaluran di satu jalur.
+Laporan historis membaca salinan Google Sheets yang diaktifkan di Supabase setelah rekonsiliasi. Google Sheets tetap melayani realisasi yang sedang berjalan. Form dan laporan Pilot Supabase memakai transaksi yang ditetapkan khusus untuk pilot. Operator memilih **Input penyaluran manual** dari tab **Kandidat SAP** di IW29. Admin Sarana BBM memakai modal **Proses notifikasi** untuk penugasan, penyaluran, odometer, dan pelengkapan SAP. **Laporan BBM** menyediakan ringkasan, rincian, dan unduhan CSV. Simpan penyaluran di satu jalur.
+
+Di **IW29 → Kandidat SAP**, Admin Sarana BBM membuka **Pipeline** untuk memantau tahap operasional. Jumlah pada filter dihitung berdasarkan seluruh hasil pencarian dalam cakupan SAP yang dipilih. Notifikasi aktif dapat muncul di **Perlu tindakan** saat masih ada bacaan atau data SAP yang perlu dilengkapi. **Daftar SAP** menampilkan pandangan kandidat biasa. Terapkan migrasi `20261207062935_iw29_pipeline.sql` sebelum menjalankan versi yang memuat Pipeline.
 
 Ringkasan, tren GM, perbandingan unit kerja dan unduhan CSV tersedia per bulan serta filter. Lihat docs/PANDUAN-BBM-SUPABASE.md di paket sumber Windows untuk prosedur salinan dan rekonsiliasi.
 
@@ -32,9 +34,11 @@ Ringkasan, tren GM, perbandingan unit kerja dan unduhan CSV tersedia per bulan s
 
 Buka **Odometer** atau halaman `/odometer/` pada deployment SAP-AUTO. Aplikasi HTTPS dapat dipasang dari menu browser ponsel. Driver yang sudah pernah masuk dan membuka penugasan dapat mengambil foto awal dan akhir saat offline. Foto menunggu di IndexedDB dan dikirim dalam urutan pengambilan saat aplikasi kembali terhubung dengan akun yang sama. Data situs yang dihapus dari browser ikut menghapus antrean lokal.
 
-Migrasi `20261205172455_odometer.sql` menyediakan penugasan, perjalanan, riwayat verifikasi dan bucket foto PNG privat. Untuk uji pilot, daftarkan pengguna di Supabase Auth yang sama, lalu tambahkan baris `public.odo_members`. Gunakan nilai `source` yang sama dengan `IW29_SAP_SOURCE` dan nama pengemudi yang sama dengan master BBM. Untuk akun admin saja, isi `driver_name` dengan `NULL` dan `admin` dengan `true`. Akun dapat memegang kedua peran. Peran IW29 dan izin Odometer ditetapkan terpisah.
+Terapkan migrasi `20261207043218_bbm_pool_workflow.sql` setelah migrasi Odometer sebelumnya dan sebelum menjalankan versi web ini. Daftarkan akun di Supabase Auth dan buat baris aktif di `public.odo_members` dengan `source` yang sama dengan `IW29_SAP_SOURCE`. `admin=true` memberi akses Admin Sarana BBM untuk pemrosesan IW29, penugasan, pencatatan pengganti, dan dashboard trip. Untuk admin yang juga menjadi driver, isi `driver_name`. Hak ekspor IW29 tetap diatur oleh `iw29_members`.
 
-Kendaraan berasal dari master BBM pada snapshot aktif. Admin menugaskan kendaraan atau menyetujui pengajuan driver, membuka bukti foto dan memverifikasi angka. Di form Pilot Supabase, isi tanggal penyaluran WITA, pilih pengemudi dan kendaraan, lalu klik **Cari perjalanan terverifikasi** dan pilih perjalanan. Daftar mencakup perjalanan yang berlangsung pada tanggal tersebut, termasuk yang melewati tengah malam. **Ambil dari perjalanan** juga menerima ID dari PWA. Saat menyimpan, database memeriksa kembali kecocokan dan revisi. Pada **Rincian transaksi** Pilot Supabase, kolom **Odometer** menampilkan bacaan yang dipakai saat transaksi serta ID dan revisi terpilih.
+Dari **IW29 → Proses notifikasi**, pilih **Permintaan kendaraan pool** atau **Permintaan BBM saja**. Untuk pool, admin memilih driver, kendaraan aktif dari master BBM, dan tujuan. Trip langsung tersedia saat PWA memuat penugasan meski status SAP belum `APPR`. Untuk BBM saja, simpan jenis permintaan dan catat penyaluran. Penyaluran dicatat setelah BBM benar-benar disalurkan dan dapat dilakukan saat trip masih berjalan.
+
+Driver mengambil foto awal sebelum berangkat dan foto akhir setelah kembali ke pool. Untuk trip pool, konfirmasi foto mengantrekan pengiriman otomatis. Jika HP driver bermasalah, admin membuka detail notifikasi dan memilih **Catat odometer sebagai admin** pada tahap yang diperlukan. Foto akhir menandai trip selesai. Setelah angka disahkan, Supabase menyimpan odometer awal, akhir, serta jarak. Dashboard Odometer menyediakan pencarian dan tautan ke notifikasi. Rincian realisasi menampilkan bacaan trip yang terhubung dan revisinya.
 
 Uji alur dengan `npm test` dan build dengan `npm run build`. Untuk menguji pemasangan dan buka ulang offline, jalankan hasil build di HTTPS atau localhost dan layani API Vercel pada origin yang sama. Gunakan akun driver dan admin serta foto uji yang berbeda untuk kedua tahap.
 
@@ -42,7 +46,7 @@ Uji alur dengan `npm test` dan build dengan `npm run build`. Untuk menguji pemas
 
 Terapkan migrasi Odometer AI. Tambahkan `ODO_GEMINI_API_KEY` sebagai variabel **Sensitive** di lingkungan **Preview** Vercel, lalu deploy ulang. `ODO_GEMINI_MODEL` opsional dan bawaan aplikasi adalah `gemini-3.5-flash-lite`. Gunakan proyek Gemini yang disetujui untuk menangani foto pilot. [Panduan input gambar Gemini](https://aistudio.google.com/docs/image-understanding)
 
-Setelah dua foto tersimpan, buka **Panel Admin → Tinjau perjalanan → Baca foto dengan Gemini**. Server mengirim setiap foto PNG beserta potongan atau konteks terkait jika tersedia. Nama driver, plat, tujuan, dan ID perjalanan tetap di SAP-AUTO. Jika satu tahap gagal, tombol menjalankan ulang tahap yang gagal. Kolom tinjauan hanya terisi otomatis jika kedua usulan memiliki satuan jelas, bacaan akhir minimal sama dengan awal, dan selisihnya wajar untuk durasi perjalanan. Periksa foto dan simpan tinjauan untuk menerbitkan angka terverifikasi ke BBM.
+Setelah dua foto trip pool tersimpan, buka detail notifikasi di Realisasi BBM lalu pilih **Baca foto odometer**. Server mengirim setiap foto PNG beserta potongan atau konteks terkait jika tersedia. Nama driver, plat, tujuan, dan ID perjalanan tetap di SAP-AUTO. Jika satu tahap gagal, tombol menjalankan ulang tahap yang gagal. Kolom tinjauan hanya terisi otomatis jika kedua usulan memiliki satuan jelas, bacaan akhir minimal sama dengan awal, dan selisihnya wajar untuk durasi perjalanan. Periksa foto dan simpan tinjauan untuk menerbitkan angka terverifikasi ke BBM.
 
 ### Pilot pembacaan LCD seven-segment
 

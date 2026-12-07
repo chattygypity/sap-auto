@@ -1,30 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
-
-const format = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 6 });
-const percent = new Intl.NumberFormat("id-ID", { style: "percent", maximumFractionDigits: 1 });
-const stamp = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Makassar" });
-const formatValue = (value) => value == null || value === "" ? "—" : typeof value === "number" ? format.format(value) : value;
-const cellValue = (value, style) => style === "pct" && value != null ? percent.format(value) : formatValue(value);
-const summaryFormat = (value) => format.format(value ?? 0);
-
-async function send(session, query, body) {
-  const headers = { Authorization: "Bearer " + session.access_token };
-  if (body) headers["Content-Type"] = "application/json";
-  const response = await fetch("/api/bbm?" + (query ?? ""), { headers, method: body ? "POST" : "GET",
-    body: body ? JSON.stringify(body) : undefined });
-  if (!response.ok) {
-    const data = await response.json().catch(() => ({}));
-    throw new Error(data.error ?? "Layanan realisasi atau laporan BBM belum tersedia.");
-  }
-  return response;
-}
-
-function Pick({ title, name, values, required, initial }) {
-  return <label>{title}<select name={name} defaultValue={initial ?? ""} required={required}>
-    <option value="">{required ? "Pilih" : "Semua"}</option>
-    {values.map((value) => <option key={value.key} value={value.key}>{value.label}</option>)}
-  </select></label>;
-}
+import React, { useEffect, useState } from "react";
+import { format, stamp, formatValue, cellValue, summaryFormat, send, Pick } from "./bbm-client.jsx";
 
 const icons = {
   filter: "M3 4h14l-5.5 6.2V16l-3 1v-6.8z",
@@ -35,7 +10,6 @@ const icons = {
   receipt: "M5 3h10v14l-2.5-1.5L10 17l-2.5-1.5L5 17zM8 7h4M8 10h4",
   volume: "M10 3c2.6 3.6 5 6.2 5 9a5 5 0 1 1-10 0c0-2.8 2.4-5.4 5-9zM8 12a2 2 0 0 0 2 2",
   wallet: "M15 7V5L5 7a2 2 0 0 0-2 2v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2H6m11 3h-4a1.5 1.5 0 1 0 0 3h4",
-  chevron: "m8 5 5 5-5 5"
 };
 
 function Icon({ name }) {
@@ -45,7 +19,7 @@ function Icon({ name }) {
   </svg>;
 }
 
-function Table({ columns, rows, footer, action, caption, wide }) {
+function Table({ columns, rows, footer, caption, wide }) {
   if (!rows.length) return <p className="empty">Belum ada baris untuk ditampilkan.</p>;
   const numeric = (style) => style ? "numeric" : undefined;
   return <>
@@ -55,19 +29,18 @@ function Table({ columns, rows, footer, action, caption, wide }) {
         <caption className="sr-only">{caption}</caption>
         <thead><tr>{columns.map(([field, name, style]) =>
           <th scope="col" className={numeric(style)} key={field}>{name}</th>)}
-          {action && <th scope="col">Aksi</th>}</tr></thead>
+        </tr></thead>
         <tbody>{rows.map((row) => <tr key={row.listKey ?? row.id ?? row.name ?? row.month}>
           {columns.map(([field, , style], index) => {
             const value = cellValue(row[field], style);
             return index === 0 ? <th scope="row" key={field}>{value}</th> :
               <td className={numeric(style)} key={field}>{value}</td>;
           })}
-          {action && <td>{action(row)}</td>}
         </tr>)}</tbody>
         {footer && <tfoot><tr>{columns.map(([field, , style], index) =>
           index === 0 ? <th scope="row" key={field}>{formatValue(footer[field])}</th> :
             <td className={numeric(style)} key={field}>{cellValue(footer[field], style)}</td>)}
-          {action && <td />}</tr></tfoot>}
+        </tr></tfoot>}
       </table>
     </div>
   </>;
@@ -166,7 +139,8 @@ function addTotals(rows, fields, start) {
 
 function TripReference({ row }) {
   if (!row.odo_trip_id && row.odo_start == null && row.odo_end == null) return "—";
-  const values = formatValue(row.odo_start) + " → " + formatValue(row.odo_end) + " km";
+  const values = formatValue(row.odo_start) + " → " + formatValue(row.odo_end) + " km" +
+    (row.distance_km == null ? "" : " · Jarak " + formatValue(row.distance_km) + " km");
   if (!row.odo_trip_id) return values;
   return <details className="bbm-odo-reference">
     <summary>{values}</summary>
@@ -174,7 +148,7 @@ function TripReference({ row }) {
   </details>;
 }
 
-function ReportTable({ view, report, lane, onComplete, page, setPage }) {
+function ReportTable({ view, report, lane, page, setPage }) {
   const caption = reports[view].heading;
   if (view === "departments") {
     const rows = report.departments.map((row) => ({
@@ -199,9 +173,7 @@ function ReportTable({ view, report, lane, onComplete, page, setPage }) {
   return <>
     <Table caption={caption} columns={columns} wide
       rows={report.rows.map((row, index) => ({ ...row, listKey: row.id + "-" + index,
-        odometer: lane === "pilot" ? <TripReference row={row} /> : undefined }))}
-      action={onComplete && ((row) => row.status === "SAP_MENYUSUL" &&
-        <button type="button" className="secondary" onClick={() => onComplete(row)}>Lengkapi SAP</button>)} />
+        odometer: lane === "pilot" ? <TripReference row={row} /> : undefined }))} />
     {(page > 0 || report.more) && <nav className="paging" aria-label="Halaman rincian transaksi">
       <button type="button" className="secondary" disabled={!page} onClick={() => setPage(page - 1)}>Sebelumnya</button>
       <span aria-live="polite">Halaman {page + 1}</span>
@@ -210,286 +182,19 @@ function ReportTable({ view, report, lane, onComplete, page, setPage }) {
   </>;
 }
 
-const statusLabel = {
-  TERCATAT: "Tercatat", SAP_MENYUSUL: "SAP menyusul", DISETUJUI: "Disetujui"
-};
-
-function useSave(session, onSaving, onDone) {
-  const inFlight = useRef(false);
-  const [error, setError] = useState("");
-
-  async function save(payload, context) {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    onSaving(true);
-    setError("");
-    try {
-      const response = await send(session, "", payload);
-      onDone(await response.json(), context);
-    } catch (cause) { setError(cause.message); }
-    finally {
-      inFlight.current = false;
-      onSaving(false);
-    }
-  }
-
-  return { error, save };
-}
-
-function FormActions({ busy, onBack, label }) {
-  return <div className="bbm-buttons">
-    <button className="primary" disabled={busy}>{busy ? "Menyimpan…" : label}</button>
-    <button className="secondary" type="button" disabled={busy} onClick={onBack}>Batal</button>
-  </div>;
-}
-
-function validateRealization(values) {
-  const liters = Number(values.liters.replace(",", "."));
-  if (!Number.isFinite(liters) || liters <= 0 || liters > 1000000) {
-    return { field: "liters", message: "Isi jumlah liter lebih dari 0 dan maksimal 1.000.000." };
-  }
-  if (Number(values.odoStart) > 2147483647) {
-    return { field: "odoStart", message: "Odometer awal maksimal 2.147.483.647." };
-  }
-  if (Number(values.odoEnd) > 2147483647) {
-    return { field: "odoEnd", message: "Odometer akhir maksimal 2.147.483.647." };
-  }
-  if (values.odoStart && values.odoEnd && Number(values.odoEnd) < Number(values.odoStart)) {
-    return { field: "odoEnd", message: "Odometer akhir harus sama dengan atau lebih besar dari odometer awal." };
-  }
-  return null;
-}
-
-function RealizationForm({ session, metadata, candidate, onDone, onBack, busy, onSaving }) {
-  const cat = metadata.catalog;
-  const sap = candidate?.data;
-  const lockSap = candidate?.status === "SIAP";
-  const match = [...new Set(cat.mapping.filter((row) => row.center === sap?.costCenter && row.section === sap?.plantSection)
-    .map((row) => row.unit))];
-  const choices = (values) => [...new Set(values)].map((value) => ({ key: value, label: value }));
-  const requestId = useRef(null);
-  const [invalid, setInvalid] = useState(null);
-  const [tripId, setTripId] = useState("");
-  const [proof, setProof] = useState(null);
-  const [tripOptions, setTripOptions] = useState(null);
-  const [lookup, setLookup] = useState({ busy: false, error: "" });
-  const manualOdo = useRef(null);
-  const { error, save } = useSave(session, onSaving, onDone);
-  const invalidProps = (field) => invalid?.field === field
-    ? { "aria-invalid": true, "aria-describedby": "bbm-field-error" } : {};
-
-  function submit(event) {
-    event.preventDefault();
-    if (busy || lookup.busy) return;
-    const form = event.currentTarget;
-    const info = Object.fromEntries(new FormData(form));
-    const problem = validateRealization(info);
-    if (problem) {
-      setInvalid(problem);
-      form.elements.namedItem(problem.field).focus();
-      return;
-    }
-    setInvalid(null);
-    const input = { ...info, action: candidate ? "approve" : "manual", snapshot: candidate?.snapshot_key,
-      delivered: info.delivered === "on", ...(proof && { odoTripId: proof.id, odoTripRevision: proof.revision }) };
-    const payload = JSON.stringify(input);
-    if (requestId.current?.payload !== payload) requestId.current = { payload, id: crypto.randomUUID() };
-    save({ ...input, requestId: requestId.current.id }, { day: info.day, notif: info.notif });
-  }
-
-  function applyTrip(form, next) {
-    const driver = cat.drivers.find((driver) => driver.name.trim().toUpperCase() === next.driver.trim().toUpperCase());
-    const vehicle = cat.vehicles.find((vehicle) => vehicle.key === next.vehicleId);
-    if (!driver || !vehicle) throw new Error("Pengemudi atau kendaraan perjalanan sudah tidak aktif di master BBM.");
-    form.elements.namedItem("driver").value = driver.name;
-    form.elements.namedItem("vehicle").value = vehicle.key;
-    const start = form.elements.namedItem("odoStart");
-    const end = form.elements.namedItem("odoEnd");
-    if (!proof) manualOdo.current = { start: start.value, end: end.value };
-    start.value = next.odoStart;
-    end.value = next.odoEnd;
-    setProof(next);
-    setInvalid(null);
-  }
-
-  async function searchTrips(form) {
-    const day = form.elements.namedItem("day").value;
-    const driver = form.elements.namedItem("driver").value;
-    const vehicle = form.elements.namedItem("vehicle").value;
-    if (!day || !driver || !vehicle) {
-      setLookup({ busy: false, error: "Isi tanggal penyaluran serta pilih pengemudi dan kendaraan terlebih dahulu." });
-      return;
-    }
-    setTripOptions(null);
-    setLookup({ busy: true, error: "" });
-    try {
-      const query = new URLSearchParams({ view: "odometerTrips", day, driver, vehicle });
-      const response = await send(session, query);
-      setTripOptions(await response.json());
-      setLookup({ busy: false, error: "" });
-    } catch (cause) {
-      setLookup({ busy: false, error: cause.message });
-    }
-  }
-
-  async function loadTrip(form) {
-    const id = tripId.trim();
-    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) {
-      setLookup({ busy: false, error: "Isi ID perjalanan dari PWA Odometer." });
-      return;
-    }
-    setLookup({ busy: true, error: "" });
-    try {
-      const response = await send(session, "view=odometer&tripId=" + encodeURIComponent(id));
-      applyTrip(form, await response.json());
-      setTripOptions(null);
-      setLookup({ busy: false, error: "" });
-    } catch (cause) {
-      detachTrip(form);
-      setLookup({ busy: false, error: cause.message });
-    }
-  }
-
-  function detachTrip(form) {
-    if (!proof) return;
-    form.elements.namedItem("odoStart").value = manualOdo.current.start;
-    form.elements.namedItem("odoEnd").value = manualOdo.current.end;
-    setProof(null);
-  }
-
-  function pickTrip(event) {
-    const form = event.target.form;
-    const next = tripOptions.trips.find((trip) => trip.id === event.target.value);
-    setTripId("");
-    setLookup({ busy: false, error: "" });
-    if (!next) {
-      detachTrip(form);
-      return;
-    }
-    try { applyTrip(form, next); } catch (cause) {
-      detachTrip(form);
-      setLookup({ busy: false, error: cause.message });
-    }
-  }
-
-  return <section className="bbm-inset" aria-labelledby="bbm-entry-title">
-    <h2 id="bbm-entry-title">{candidate ? "Catat penyaluran dari kandidat SAP" : "Input realisasi manual"}</h2>
-    {lockSap && <p>Nomor, status SAP, jenis BBM, dan liter mengikuti kandidat yang sudah siap.</p>}
-    <form className="bbm-form" onSubmit={submit}
-      onChange={(event) => {
-        if (invalid && [invalid.field, "odoStart"].includes(event.target.name)) setInvalid(null);
-        if (["day", "vehicle", "driver"].includes(event.target.name)) {
-          setTripOptions(null);
-          detachTrip(event.currentTarget);
-          setLookup({ busy: false, error: proof ? "Pilihan tanggal, pengemudi, atau kendaraan berubah. Ambil kembali bacaan bila sesuai." : "" });
-        }
-      }}>
-      <fieldset className="bbm-fields" disabled={busy || lookup.busy}>
-        <legend>Identitas transaksi</legend>
-        <label>Tanggal penyaluran (WITA)<input name="day" type="date" min={sap?.day || "2000-01-01"} max={metadata.today} defaultValue={metadata.today} required /></label>
-        <label>Nomor notifikasi<input name="notif" pattern="[0-9]{6,20}" inputMode="numeric" defaultValue={candidate?.notif} readOnly={!!candidate} required /></label>
-        <label>Nomor order<input name="order" pattern="[0-9]{5,20}" inputMode="numeric" defaultValue={sap?.order} readOnly={lockSap} required={!candidate} /></label>
-        {candidate && <label>Status SAP<input name="sapStatus" maxLength={50} defaultValue={sap?.userStatus} readOnly={lockSap} /></label>}
-        <label>Nama pemohon<input name="requester" maxLength={160} required /></label>
-        <Pick title="Unit kerja" name="unit" required initial={match.length === 1 ? match[0] : ""}
-          values={cat.units.map((row) => ({ key: row.unit, label: row.unit + " · " + row.dept }))} />
-      </fieldset>
-      <fieldset className="bbm-fields" disabled={busy || lookup.busy}>
-        <legend>Penyaluran dan kendaraan</legend>
-        <Pick title="Kategori" name="category" required values={choices(["Dinas", "Pribadi"])} />
-        {lockSap ? <label>Jenis BBM<input name="fuel" value={sap.fuel} readOnly /></label>
-          : <Pick title="Jenis BBM" name="fuel" required initial={sap?.fuel} values={choices(cat.rates.map((row) => row.fuel))} />}
-        <label>Liter<input name="liters" inputMode="decimal" pattern="[0-9]{1,7}([.,][0-9]{1,6})?" defaultValue={sap?.liters ?? ""} readOnly={lockSap}
-          required {...invalidProps("liters")} /></label>
-        <Pick title="Pengemudi" name="driver" required values={choices(cat.drivers.map((row) => row.name))} />
-        <Pick title="Kendaraan" name="vehicle" required values={cat.vehicles.map((row) => ({ key: row.key, label: row.plate }))} />
-        <label>Tujuan<input name="destination" maxLength={240} required /></label>
-        <div className="bbm-odo-lookup">
-          <button className="secondary" type="button"
-            onClick={(event) => searchTrips(event.currentTarget.form)}>Cari perjalanan terverifikasi</button>
-          {tripOptions?.trips.length > 0 && <label>Perjalanan terverifikasi
-            <select value={proof?.id ?? ""} onChange={pickTrip}>
-              <option value="">Pilih perjalanan</option>
-              {tripOptions.trips.map((trip) => <option key={trip.id} value={trip.id}>
-                {stamp.format(new Date(trip.endAt))} WITA · {trip.destination} · {formatValue(trip.odoStart)} → {formatValue(trip.odoEnd)} km
-              </option>)}
-            </select>
-          </label>}
-          {tripOptions?.trips.length === 0 && <p role="status">Belum ada perjalanan terverifikasi untuk pilihan ini.</p>}
-          {tripOptions?.more && <p role="status">Menampilkan 30 perjalanan terbaru. Gunakan ID bila perjalanan tidak muncul.</p>}
-        </div>
-        <div className="bbm-odo-lookup">
-          <label>ID perjalanan Odometer<input value={tripId} maxLength={36} disabled={lookup.busy}
-            onChange={(event) => {
-              setTripId(event.target.value); detachTrip(event.target.form); setLookup({ busy: false, error: "" });
-            }} onKeyDown={(event) => {
-              if (event.key === "Enter") { event.preventDefault(); loadTrip(event.target.form); }
-            }} /></label>
-          <button className="secondary" type="button" disabled={lookup.busy}
-            onClick={(event) => loadTrip(event.currentTarget.form)}>{lookup.busy ? "Memeriksa…" : "Ambil dari perjalanan"}</button>
-          {proof && <button className="secondary" type="button" onClick={(event) => {
-            setTripId(""); detachTrip(event.currentTarget.form);
-          }}>Lepas perjalanan</button>}
-          {proof && <p role="status">Bacaan terverifikasi · {proof.plate} · {proof.driver}</p>}
-          {lookup.error && <p className="error" role="alert">{lookup.error}</p>}
-        </div>
-        {[["odoStart", "Odometer awal"], ["odoEnd", "Odometer akhir"]].map(([field, label]) =>
-          <label key={field}>{label}<input name={field} inputMode="numeric" pattern="[0-9]{1,10}"
-            readOnly={!!proof} {...invalidProps(field)} /></label>)}
-        <label>Catatan<textarea name="note" maxLength={500} rows={2} /></label>
-        {candidate && <label className="bbm-check"><input name="delivered" type="checkbox" required /> BBM sudah disalurkan</label>}
-      </fieldset>
-      {invalid && <p id="bbm-field-error" className="error" role="alert">{invalid.message}</p>}
-      {!invalid && error && <p className="error" role="alert">{error}</p>}
-      <FormActions busy={busy || lookup.busy} onBack={onBack} label="Simpan realisasi pilot" />
-    </form>
-  </section>;
-}
-
-function CompleteForm({ row, session, onDone, onBack, busy, onSaving }) {
-  const { error, save } = useSave(session, onSaving, onDone);
-  return <section className="bbm-inset" aria-labelledby="bbm-entry-title">
-    <h2 id="bbm-entry-title">Lengkapi SAP · {row.notif}</h2>
-    <p>Perbarui nomor order dan status dari SAP untuk notifikasi ini.</p>
-    <form className="bbm-form" onSubmit={(event) => {
-      event.preventDefault();
-      if (busy) return;
-      const values = Object.fromEntries(new FormData(event.currentTarget));
-      save({ action: "complete", id: row.id, revision: row.revision, ...values }, { day: row.day, notif: row.notif });
-    }}>
-      <fieldset className="bbm-fields" disabled={busy}>
-        <legend>Data SAP</legend>
-        <label>Nomor order<input name="order" defaultValue={row.sap_order} pattern="[0-9]{5,20}" inputMode="numeric" /></label>
-        <label>Status SAP<input name="sapStatus" defaultValue={row.sap_status} maxLength={50} /></label>
-      </fieldset>
-      {error && <p className="error" role="alert">{error}</p>}
-      <FormActions busy={busy} onBack={onBack} label="Simpan perubahan" />
-    </form>
-  </section>;
-}
-
-export default function Bbm({ session, role, picked, clearPicked, close, saving, onSaving }) {
+export default function Bbm({ session }) {
   const [master, setMaster] = useState(null);
   const [masterAttempt, setMasterAttempt] = useState(0);
-  const [lane, setLane] = useState(picked ? "pilot" : "sheets");
+  const [lane, setLane] = useState("sheets");
   const [view, setView] = useState("departments");
   const [applied, setApplied] = useState({});
-  const [filterVersion, setFilterVersion] = useState(0);
   const [page, setPage] = useState(0);
   const [current, setCurrent] = useState(null);
-  const [mode, setMode] = useState(picked ? "candidate" : "");
-  const [selected, setSelected] = useState(null);
-  const [confirmation, setConfirmation] = useState(null);
   const [download, setDownload] = useState(null);
   const [nonce, setNonce] = useState(0);
-  const formSection = useRef(null);
-  const reportTitle = useRef(null);
-  const showReport = useRef(false);
 
   const defaultMonth = master?.today ? monthFor(lane, master) : "";
   const filters = applied[lane] ?? emptyFilters(defaultMonth);
-  const editable = role === "reviewer" || role === "operator";
-  const entryMode = role === "reviewer" || mode === "manual" ? mode : "";
 
   const reportQuery = new URLSearchParams({ lane, ...filters }).toString();
   const params = reportQuery + "&page=" + page;
@@ -519,37 +224,16 @@ export default function Bbm({ session, role, picked, clearPicked, close, saving,
     return () => { active = false; };
   }, [session, filters.month, lane, params, key]);
 
-  const catalog = master?.catalog;
-  useEffect(() => {
-    if (entryMode && catalog) formSection.current?.focus();
-  }, [entryMode, catalog]);
-  useEffect(() => {
-    if (showReport.current) {
-      reportTitle.current?.focus();
-      showReport.current = false;
-    }
-  }, [filterVersion]);
-
   function applyFilters(values) {
     setPage(0);
     setApplied((old) => ({ ...old, [lane]: values }));
   }
 
-  function dismissForm() { clearPicked(); setSelected(null); setMode(""); }
-
-  function completed(reply, transaction) {
-    dismissForm();
-    setConfirmation({ ...reply, ...transaction });
-    setNonce((old) => old + 1);
-  }
-
   function switchLane(next) {
-    if (saving || next === lane) return;
+    if (next === lane) return;
     setLane(next);
     setCurrent(null);
-    dismissForm();
     setPage(0);
-    setConfirmation(null);
   }
 
   async function exportCsv() {
@@ -578,12 +262,8 @@ export default function Bbm({ session, role, picked, clearPicked, close, saving,
   return <section className="bbm" aria-labelledby="bbm-title">
     <div className="bbm-page-header">
       <div className="bbm-width">
-        <nav className="bbm-breadcrumb" aria-label="Lokasi halaman">
-          <button type="button" className="reset-button" disabled={saving} onClick={close}>Impor IW29</button>
-          <Icon name="chevron" /><span aria-current="page">Realisasi BBM</span>
-        </nav>
         <div className="bbm-heading">
-          <h1 id="bbm-title">Realisasi dan Laporan BBM</h1>
+          <h1 id="bbm-title">Laporan BBM</h1>
           <button type="button" className="secondary bbm-download" disabled={download?.busy || !report?.summary.count} onClick={exportCsv}>
             <Icon name="download" />{download?.busy ? "Menyiapkan CSV…" : "Unduh rincian CSV"}
           </button>
@@ -592,10 +272,10 @@ export default function Bbm({ session, role, picked, clearPicked, close, saving,
         <div className="bbm-source-row">
           <span className="bbm-source-label">Sumber data</span>
           <nav className="bbm-source-picker" aria-label="Sumber laporan BBM">
-            <button type="button" aria-pressed={lane === "sheets"} disabled={saving} onClick={() => switchLane("sheets")}>
+            <button type="button" aria-pressed={lane === "sheets"} onClick={() => switchLane("sheets")}>
               <Icon name="sheet" />Salinan Google Sheets
             </button>
-            <button type="button" aria-pressed={lane === "pilot"} disabled={saving} onClick={() => switchLane("pilot")}>
+            <button type="button" aria-pressed={lane === "pilot"} onClick={() => switchLane("pilot")}>
               <Icon name="database" />Pilot Supabase
             </button>
           </nav>
@@ -603,7 +283,7 @@ export default function Bbm({ session, role, picked, clearPicked, close, saving,
         </div>
         <p className="bbm-source-note">{lane === "sheets"
           ? "Google Sheets menjadi sumber realisasi harian. Salinan ini dapat dibaca dan diunduh."
-          : "Catat transaksi yang ditetapkan untuk pilot. Hindari pencatatan ulang transaksi Google Sheets."}</p>
+          : "Laporan penyaluran yang tercatat di Pilot Supabase."}</p>
       </div>
     </div>
 
@@ -615,35 +295,11 @@ export default function Bbm({ session, role, picked, clearPicked, close, saving,
         }}>Muat ulang sumber</button>
       </div>}
       {!master && <p className="bbm-feedback" role="status">Memuat sumber data BBM…</p>}
-      {master && !master.error && !catalog && <p className="bbm-feedback">Salinan master Google Sheets belum tersedia.</p>}
+      {master && !master.error && !master.catalog && <p className="bbm-feedback">Salinan master Google Sheets belum tersedia.</p>}
       {report?.overlap > 0 && <p className="error bbm-feedback" role="alert">
         {report.overlap} transaksi pilot berbagi notifikasi atau order dengan salinan terbaru. Periksa sebelum rekonsiliasi.
       </p>}
-      {lane === "pilot" && catalog && editable && <>
-        {!entryMode && <div className="bbm-entry-actions">
-          <button type="button" className="primary" onClick={() => { setConfirmation(null); setMode("manual"); }}>Input realisasi</button>
-        </div>}
-        {entryMode && <div className="panel bbm-entry-form" ref={formSection} tabIndex={-1} role="region" aria-labelledby="bbm-entry-title">
-          {["manual", "candidate"].includes(entryMode) && <RealizationForm key={picked?.snapshot_key ?? "manual"}
-            session={session} metadata={master} candidate={entryMode === "candidate" ? picked : null}
-            onDone={completed} onBack={dismissForm} busy={saving} onSaving={onSaving} />}
-          {entryMode === "complete" && <CompleteForm key={selected.id} row={selected} session={session} onDone={completed} onBack={dismissForm} busy={saving} onSaving={onSaving} />}
-        </div>}
-      </>}
-      {confirmation && <div className="bbm-confirmation">
-        <div role="status">
-          <strong>{confirmation.already ? "Realisasi sudah tercatat" : "Realisasi tersimpan"}</strong>
-          <p>Notifikasi {confirmation.notif} · {statusLabel[confirmation.status] ?? confirmation.status}
-            {confirmation.cost != null && " · Rp " + format.format(confirmation.cost)}</p>
-        </div>
-        <button type="button" className="secondary" onClick={() => {
-          showReport.current = true;
-          applyFilters(emptyFilters(confirmation.day.slice(0, 7)));
-          setView("rows");
-          setFilterVersion((old) => old + 1);
-        }}>Lihat rincian bulan penyaluran</button>
-      </div>}
-      {filters.month && <ReportFilters key={lane + ":" + filterVersion} initial={filters}
+      {filters.month && <ReportFilters key={lane} initial={filters}
         defaultMonth={defaultMonth || filters.month} options={options} onApply={applyFilters} />}
       {report && <Metrics report={report} month={filters.month} />}
 
@@ -654,7 +310,7 @@ export default function Bbm({ session, role, picked, clearPicked, close, saving,
         </nav>
         <div id="bbm-report-content">
           <div className="bbm-report-heading">
-            <div><h2 id="bbm-report-title" ref={reportTitle} tabIndex={-1}>{reports[view].heading}</h2>
+            <div><h2 id="bbm-report-title">{reports[view].heading}</h2>
               <p>{view === "trend" ? "Tahun " + filters.month.slice(0, 4) : monthName(filters.month)}</p></div>
             {report && view === "departments" && <span className="bbm-row-count">{format.format(report.departments.length)} departemen</span>}
           </div>
@@ -666,10 +322,7 @@ export default function Bbm({ session, role, picked, clearPicked, close, saving,
             <p role="status">Memuat laporan BBM…</p>
             <div className="loading-lines" aria-hidden="true"><span /><span /><span /></div>
           </div>}
-          {report && <ReportTable view={view} report={report} lane={lane} page={page} setPage={setPage}
-            onComplete={lane === "pilot" && role === "reviewer" && !entryMode ? (row) => {
-              setSelected(row); setMode("complete"); setConfirmation(null);
-            } : undefined} />}
+          {report && <ReportTable view={view} report={report} lane={lane} page={page} setPage={setPage} />}
         </div>
       </section>}
     </div>

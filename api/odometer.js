@@ -70,7 +70,7 @@ export async function capture(db, scope, input) {
     new Date(input.at).toISOString() !== input.at) throw new HttpError(400, "Waktu foto tidak valid.");
   const args = { tripId: id(input.tripId), uploadId: id(input.uploadId), stage: phase, at: input.at,
     digest: digest(photo), contextDigest: context ? digest(context) : null };
-  if (phase === "start") {
+  if (phase === "start" && input.pool !== true) {
     args.vehicleId = text(input.vehicleId, 60);
     args.destination = text(input.destination, 120);
   }
@@ -155,6 +155,16 @@ export async function odometerRequest(req, db, source) {
     return { ...state, aiAvailable: Boolean(reader), lcdPilot: Boolean(reader?.lcd) };
   }
   if (action === "capture") return capture(db, scope, input);
+  if (action === "poolManual") {
+    if (typeof input.at !== "string" || !ISO_TIME.test(input.at) || !Number.isFinite(Date.parse(input.at))) {
+      throw new HttpError(400, "Waktu pencatatan tidak valid.");
+    }
+    return checked(await db.rpc("odo_pool_manual", { ...scope, p_args: {
+      tripId: id(input.tripId), stage: stage(input.stage), at: input.at,
+      revision: integer(input.revision, 1, 2147483647), km: integer(input.km, 0, 99999999),
+      reason: text(input.reason, 250)
+    } }));
+  }
   if (action === "readPhotos") {
     const config = odometerReaderConfig();
     if (!config) throw new HttpError(503, "Pembacaan foto belum dikonfigurasi.");

@@ -42,6 +42,13 @@
       <div id="screen" aria-busy="true"><section class="card"><p role="status">Memuat Odometer…</p></section></div>
     </div>
   </main>
+  <dialog id="proof-preview" aria-labelledby="proof-title">
+    <header>
+      <h2 id="proof-title"></h2>
+      <form method="dialog"><button type="submit" class="secondary" autofocus>Tutup</button></form>
+    </header>
+    <div id="proof-content"></div>
+  </dialog>
   <dialog id="capture" aria-labelledby="capture-title">
     <form id="capture-form">
       <header><h2 id="capture-title"></h2><button type="button" class="secondary" id="capture-close">Batal</button></header>

@@ -37,9 +37,9 @@ function Login() {
   </section>;
 }
 
-const moduleLabels = { iw29: "IW29", export: "Ekspor SAP", bbm: "BBM" };
+const moduleLabels = { iw29: "IW29", export: "Ekspor SAP", bbm: "Laporan BBM" };
 
-function AppHeader({ session, role, section, onNavigate, saving }) {
+function AppHeader({ session, role, section, onNavigate }) {
   return <header className="app-header" data-section={section}>
     <div className="top">
       <div className="brand">
@@ -52,21 +52,19 @@ function AppHeader({ session, role, section, onNavigate, saving }) {
       {session && <nav className="app-nav" aria-label="Navigasi utama">
         {role && Object.entries(moduleLabels).filter(([key]) => key !== "export" || role === "reviewer").map(([key, label]) =>
           <button type="button" key={key} aria-current={section === key ? "page" : undefined}
-            disabled={saving} onClick={() => onNavigate(key)}>{label}</button>)}
-        <a className="app-nav-link" href={saving ? undefined : "/odometer/"} aria-disabled={saving || undefined}>Odometer</a>
+            onClick={() => onNavigate(key)}>{label}</button>)}
+        <a className="app-nav-link" href="/odometer/">Odometer</a>
       </nav>}
       {session && <div className="account">
         <span className="account-avatar" aria-hidden="true">{session.user.email?.slice(0, 2).toUpperCase()}</span>
         <span className="account-email">{session.user.email}</span>
-        <button type="button" className="secondary" disabled={saving} onClick={() => supabase.auth.signOut()}>Keluar</button></div>}
+        <button type="button" className="secondary" onClick={() => supabase.auth.signOut()}>Keluar</button></div>}
     </div>
   </header>;
 }
 
 function Dashboard({ session }) {
-  const [bbmSaving, setBbmSaving] = useState(false);
   const [section, setSection] = useState("iw29");
-  const [candidate, setCandidate] = useState(null);
   const [revision, setRevision] = useState(0);
   const [role, setRole] = useState("");
   const main = useRef(null);
@@ -82,23 +80,20 @@ function Dashboard({ session }) {
     return () => { document.title = "SAP-AUTO"; };
   }, [activeSection]);
 
-  function navigate(next, picked = null) {
-    if (bbmSaving || next === activeSection) return;
+  function navigate(next) {
+    if (next === activeSection) return;
     moveFocus.current = true;
-    setCandidate(picked);
     setSection(next);
   }
 
   const refreshIw29 = useCallback(() => setRevision((old) => old + 1), []);
   return <>
-    <AppHeader session={session} role={role} section={activeSection} onNavigate={navigate} saving={bbmSaving} />
+    <AppHeader session={session} role={role} section={activeSection} onNavigate={navigate} />
     <main ref={main} tabIndex={-1} className={activeSection === "iw29" ? undefined : activeSection + "-main"}>
-      <Iw29 session={session} revision={revision} onRole={setRole} hidden={activeSection !== "iw29"}
-        onRealize={role === "reviewer" ? (row) => navigate("bbm", row) : undefined} />
+      <Iw29 session={session} revision={revision} onRole={setRole} hidden={activeSection !== "iw29"} />
       {role === "reviewer" && <ExportPage hidden={activeSection !== "export"} session={session}
         supabase={supabase} onImport={refreshIw29} />}
-      {activeSection === "bbm" && <Bbm session={session} role={role} picked={candidate}
-        clearPicked={() => setCandidate(null)} close={() => navigate("iw29")} saving={bbmSaving} onSaving={setBbmSaving} />}
+      {activeSection === "bbm" && <Bbm session={session} />}
     </main>
   </>;
 }

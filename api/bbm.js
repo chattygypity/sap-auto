@@ -1,4 +1,5 @@
-import { caller, checked, HttpError, respondError, serverContext, UUID } from "../server/iw29-http.js";
+import { checked, HttpError, respondError, serverContext, UUID, workflowCaller } from "../server/iw29-http.js";
+import { odometerReaderConfig } from "../server/odometer-ai.js";
 
 const MONTH = /^20\d{2}-(?:0[1-9]|1[0-2])$/;
 const DAY = /^20\d{2}-\d{2}-\d{2}$/;
@@ -22,9 +23,25 @@ function csvCell(value, forceText = false) {
   return '"' + safe.replaceAll('"', '""') + '"';
 }
 
-export async function getReport(req, res, db, source, role, userId) {
+export async function getReport(req, res, db, source, role, userId, workflowAdmin = false) {
   const search = new URL(req.url, "http://localhost").searchParams;
   const view = search.get("view") ?? "report";
+  if (view === "request") {
+    const notif = search.get("notif") ?? "";
+    if (!/^\d{6,20}$/.test(notif)) throw new HttpError(400, "Nomor notifikasi tidak valid.");
+    if (!workflowAdmin && role !== "reviewer") throw new HttpError(403, "Akses pemrosesan notifikasi diperlukan.");
+    const lookup = db.from("bbm_realizations").select("id,notif,day,revision,status,sap_order,sap_status")
+      .eq("source", source).eq("notif", notif).maybeSingle();
+    if (!workflowAdmin) {
+      const [result, request] = await Promise.all([lookup, db.from("bbm_requests").select("notif")
+        .eq("source", source).eq("notif", notif).maybeSingle()]);
+      return res.status(200).json({ realization: checked(request) ? null : checked(result) });
+    }
+    const [state, realization] = await Promise.all([
+      db.rpc("bbm_request_state", { p_source: source, p_actor: userId, p_notif: notif }), lookup
+    ]);
+    return res.status(200).json({ ...checked(state), realization: checked(realization), aiAvailable: Boolean(odometerReaderConfig()) });
+  }
   if (view === "odometer") {
     const trip = search.get("tripId") ?? "";
     if (!UUID.test(trip)) throw new HttpError(400, "ID perjalanan tidak valid.");
@@ -99,7 +116,7 @@ function postValues(input) {
   const category = text("category", 16);
   const requester = text("requester", 160);
   const destination = text("destination", 240);
-  if (!["Dinas", "Pribadi"].includes(category) || !requester || !destination) {
+  if (!["Dinas", "Pribadi"].includes(category) || !requester || (input.action === "manual" && !destination)) {
     throw new HttpError(400, "Lengkapi pemohon, kategori, dan tujuan.");
   }
   const liters = text("liters", 16).replace(",", ".");
@@ -132,14 +149,37 @@ export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
   try {
     const { db, source } = serverContext();
-    const { userId, role } = await caller(req, db);
-    if (req.method === "GET") return await getReport(req, res, db, source, role, userId);
+    const { userId, role, workflowAdmin } = await workflowCaller(req, db, source);
+    if (req.method === "GET") return await getReport(req, res, db, source, role, userId, workflowAdmin);
     if (req.method !== "POST") {
       res.setHeader("Allow", "GET, POST");
       throw new HttpError(405, "Metode tidak tersedia.");
     }
     const input = req.body;
+    if (input?.action === "processRequest") {
+      if (!workflowAdmin) throw new HttpError(403, "Akses Admin Sarana BBM diperlukan.");
+      if (!/^[a-f0-9]{32}$/.test(input.snapshot ?? "") ||
+        !["POOL", "BBM_ONLY"].includes(input.requestType) ||
+        !["save", "cancel"].includes(input.operation) ||
+        (input.operation === "cancel" && (!Number.isSafeInteger(input.revision) || input.revision < 1)) ||
+        (input.operation === "save" && input.requestType === "POOL" &&
+          (!UUID.test(input.driverId ?? "") || typeof input.vehicleId !== "string" ||
+            input.vehicleId.length > 60 || typeof input.destination !== "string" || input.destination.trim().length > 120))) {
+        throw new HttpError(400, "Periksa jenis permintaan dan data penugasan.");
+      }
+      const { snapshot, requestType, operation, revision, driverId, vehicleId, destination } = input;
+      const result = checked(await db.rpc("bbm_process_request", { p_source: source, p_actor: userId,
+        p_args: { snapshot, requestType, operation, revision, driverId, vehicleId, destination } }));
+      return res.status(200).json(result);
+    }
     const args = postValues(input);
+    if (input.action === "approve") {
+      if (!workflowAdmin) throw new HttpError(403, "Akses Admin Sarana BBM diperlukan.");
+      if (args.odoTripId || args.odoStart != null || args.odoEnd != null) {
+        throw new HttpError(400, "Catat odometer pada detail trip.");
+      }
+      args.workflow = true;
+    }
     const procedure = args.odoTripId ? "bbm_post_with_odometer" : "bbm_post";
     const receipt = checked(await db.rpc(procedure, { p_source: source, p_actor: userId, p_action: input.action, p_args: args }));
     return res.status(200).json(receipt);

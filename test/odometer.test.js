@@ -263,10 +263,130 @@ test("penugasan, pemulihan unggah foto privat, tinjauan, dan tautan BBM terverif
     assert.equal(lcdTrip.finalStart, null);
     assert.equal(assessAiReadings(lcdTrip).canPrefill, false);
 
+    // Pool trips originate in IW29 and use the same admin membership as photo review.
+    await sql.exec("reset role");
+    await sql.query("insert into public.iw29_imports(id,source,sha256,file_name,object_path,selected_on,exported_at) " +
+      "values($1,$2,$3,'fixture','fixture','2026-11-02',now())", [id(70), source, "e".repeat(64)]);
+    const notifications = ["00000112", "00000113", "00000114", "00000115", "00000116", "00000117"];
+    for (const [index, notif] of notifications.entries()) {
+      await sql.query("insert into public.iw29_snapshots values($1,$2,$3,now(),$4,$5,true,'TINJAU',false,'',$6)",
+        [source, String(index + 1).repeat(32), id(70), index + 1, notif,
+          JSON.stringify({ day: "2026-11-02", userStatus: "NOAP" })]);
+    }
+    await sql.query("insert into public.bbm_sheet_rows values($1,3,'historical','2026-11-03',$2,'0000117'," +
+      "'Sarana','Operasi','Dinas','Solar',1,10000,'DD 2','APPR','SAP')", [id(5), notifications[5]]);
+    await sql.exec("set role service_role");
+    async function pipeline(stage = "ALL", options = {}, actor = admin) {
+      const reply = await rpc("iw29_pipeline", { p_source: source, p_actor: actor, p_status: "ALL",
+        p_notif: "", p_stage: stage, p_offset: 0, p_limit: 30, ...options });
+      if (reply.error) throw reply.error;
+      return reply.data;
+    }
+    await assert.rejects(pipeline("ALL", {}, bbm), { code: "PT403" });
+    const initialPipeline = await pipeline("ALL", { p_limit: 1 });
+    assert.deepEqual(initialPipeline.counts, { ALL: 6, NEW: 5, WAITING: 0, ACTIVE: 0, ACTION: 0, DONE: 1 });
+    assert.equal(initialPipeline.rows.length, 1);
+    assert.equal(initialPipeline.more, true);
+    assert.equal((await pipeline("DONE")).rows[0].fuel_status, "SHEETS");
+    async function workflow(actor, args) {
+      const reply = await rpc("bbm_process_request", { p_source: source, p_actor: actor, p_args: args });
+      if (reply.error) throw reply.error;
+      return reply.data;
+    }
+    async function realize(args) {
+      const reply = await rpc("bbm_post", { p_source: source, p_actor: admin, p_action: "approve", p_args: args });
+      if (reply.error) throw reply.error;
+      return reply.data;
+    }
+    const assign = { operation: "save", requestType: "POOL", snapshot: "1".repeat(32), driverId: driver,
+      vehicleId: "DD1", destination: "Makassar" };
+    await assert.rejects(workflow(bbm, assign), { code: "PT403" });
+    const pool = (await workflow(admin, assign)).trip;
+    assert.equal(pool.status, "WAITING");
+    assert.equal(pool.notif, notifications[0]);
+    assert.equal(pool.startAt, null);
+    assert.equal((await workflow(admin, assign)).trip.id, pool.id);
+    assert.equal((await request(driver, "state")).pendingTrip.id, pool.id);
+    assert.equal((await request(admin, "state")).adminTrips.some(trip => trip.id === pool.id), true);
+    await assert.rejects(workflow(admin, { ...assign, snapshot: "2".repeat(32) }), { code: "PT409" });
+
+    const fuel = { day: "2026-11-03", unit: "Sarana", requester: "Uji pool", category: "Dinas", fuel: "Solar",
+      liters: 2, delivered: true, workflow: true, sapStatus: "NOAP" };
+    const poolFuel = await realize({ ...fuel, requestId: id(71), snapshot: assign.snapshot });
+    assert.equal(poolFuel.status, "SAP_MENYUSUL");
+    const waitingPipeline = await pipeline("WAITING", { p_status: "BBM" });
+    assert.equal(waitingPipeline.counts.WAITING, 1);
+    assert.equal(waitingPipeline.counts.ACTION, 1);
+    assert.equal(waitingPipeline.rows[0].next_action, "COMPLETE_SAP");
+    assert.equal(waitingPipeline.rows[0].driver, "Driver Uji");
+    const captureAt = new Date(Date.parse(pool.assignedAt) + 2_000).toISOString();
+    await assert.rejects(request(driver, "capture", { tripId: pool.id, stage: "end", uploadId: id(74),
+      pool: true, at: captureAt, png }), { code: "PT409" });
+    const poolStart = { tripId: pool.id, stage: "start", uploadId: id(72), pool: true, at: captureAt, png };
+    const enRoute = await request(driver, "capture", poolStart);
+    assert.equal(enRoute.status, "ACTIVE");
+    assert.equal((await pipeline("ACTIVE")).rows[0].notif, notifications[0]);
+    assert.equal((await request(driver, "capture", poolStart)).revision, enRoute.revision);
+    const manualEnd = { tripId: pool.id, stage: "end", revision: enRoute.revision, at: captureAt, km: 1330,
+      reason: "Kamera driver rusak." };
+    await assert.rejects(request(driver, "poolManual", manualEnd), { code: "PT403" });
+    const returned = await request(admin, "poolManual", manualEnd);
+    assert.equal(returned.status, "REVIEW");
+    await assert.rejects(request(driver, "capture", { ...poolStart, stage: "end", png: anotherPng, uploadId: id(74) }),
+      { code: "PT409" });
+    const confirmed = await request(admin, "review", { tripId: pool.id, revision: returned.revision,
+      start: 1280, end: 1330, reason: "Cek foto awal dan catatan akhir." });
+    assert.equal(confirmed.distance, 50);
+    const reportWithPool = await getReport({ url: "/api/bbm?lane=pilot&month=2026-11" }, response, db, source, "operator", admin);
+    const poolRow = reportWithPool.rows.find(row => row.id === poolFuel.id);
+    assert.deepEqual([poolRow.request_type, poolRow.odo_trip_id, poolRow.distance_km], ["POOL", pool.id, 50]);
+
+    const second = { ...assign, snapshot: "2".repeat(32) };
+    const waiting = (await workflow(admin, second)).trip;
+    assert.equal((await workflow(admin, { ...second, operation: "cancel", revision: waiting.revision })).trip, null);
+    const reassigned = (await workflow(admin, second)).trip;
+    assert.notEqual(reassigned.id, waiting.id);
+    const adminAt = new Date(Date.parse(reassigned.assignedAt) + 2_000).toISOString();
+    const adminPhoto = await request(admin, "capture", { ...poolStart, tripId: reassigned.id, at: adminAt, uploadId: id(75) });
+    assert.equal(adminPhoto.driverId, driver);
+    const driverEnd = await request(driver, "capture", { ...poolStart, tripId: reassigned.id, stage: "end", at: adminAt,
+      uploadId: id(76), png: anotherPng });
+    assert.equal(driverEnd.status, "REVIEW");
+
+    const onlyFuel = { operation: "save", requestType: "BBM_ONLY", snapshot: "3".repeat(32) };
+    assert.equal((await workflow(admin, onlyFuel)).trip, null);
+    const fuelReceipt = await realize({ ...fuel, requestId: id(77), snapshot: onlyFuel.snapshot });
+    const [fuelOnlyRow] = (await sql.query("select driver,plate,odo_start,odo_end from public.bbm_realizations where id=$1",
+      [fuelReceipt.id])).rows;
+    assert.deepEqual(fuelOnlyRow, { driver: null, plate: null, odo_start: null, odo_end: null });
+
+    const manualTrip = (await workflow(admin, { ...assign, snapshot: "4".repeat(32) })).trip;
+    const manualAt = new Date(Date.parse(manualTrip.assignedAt) + 2_000).toISOString();
+    const manual = { tripId: manualTrip.id, revision: manualTrip.revision, stage: "start", at: manualAt,
+      km: 1500, reason: "HP driver mati." };
+    const startedManually = await request(admin, "poolManual", manual);
+    await assert.rejects(request(driver, "capture", { ...poolStart, tripId: manualTrip.id, at: manualAt,
+      uploadId: id(78) }), { code: "PT409" });
+    const completedManually = await request(admin, "poolManual", {
+      ...manual, stage: "end", revision: startedManually.revision, km: 1555
+    });
+    assert.deepEqual([completedManually.status, completedManually.finalStart, completedManually.finalEnd, completedManually.distance],
+      ["VERIFIED", 1500, 1555, 55]);
+    assert.equal((await sql.query("select count(*)::integer count from public.odo_trip_events where source=$1 and trip_id=$2",
+      [source, manualTrip.id])).rows[0].count, 2);
+    const actionPipeline = await pipeline("ACTION", { p_limit: 2 });
+    assert.deepEqual(actionPipeline.counts, { ALL: 6, NEW: 1, WAITING: 0, ACTIVE: 0, ACTION: 3, DONE: 2 });
+    assert.equal(actionPipeline.more, true);
+    const donePool = (await pipeline("DONE", { p_notif: "00000115" })).rows[0];
+    assert.equal(donePool.request_type, "POOL");
+    assert.equal(donePool.trip_status, "VERIFIED");
+    assert.equal(donePool.fuel_status, "NOT_RECORDED");
+
     await sql.exec("reset role; set role authenticated");
     await assert.rejects(sql.query("select * from public.odo_trips"), /permission denied/);
     await assert.rejects(sql.query("select public.odo_state($1,$2)", [source, driver]), /permission denied/);
     await assert.rejects(sql.query("select public.bbm_odometer_trips($1,$2,'Driver Uji','DD1','2026-10-31')", [source, bbm]), /permission denied/);
+    await assert.rejects(sql.query("select public.iw29_pipeline($1,$2,'ALL','','ALL',0,30)", [source, admin]), /permission denied/);
   } finally { await sql.close(); }
 });
 

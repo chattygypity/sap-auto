@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { counts, requestIw29 } from "./iw29-client.js";
+import BbmOperation from "./BbmOperation.jsx";
+import CandidatePipeline, { PipelineStages } from "./CandidatePipeline.jsx";
 
 const wita = new Intl.DateTimeFormat("id-ID", {
   timeZone: "Asia/Makassar", dateStyle: "medium", timeStyle: "short"
@@ -9,7 +11,7 @@ const sapDate = (date) => date ? date.split("-").reverse().join("/") : "—";
 const liters = (value) => value == null ? "—" : decimal.format(value) + " L";
 
 const labels = {
-  BBM: "Semua kandidat BBM", SIAP: "Siap", TINJAU: "Tinjau", OTHER: "Tanpa indikasi BBM"
+  ALL: "Semua notifikasi", BBM: "Semua kandidat BBM", SIAP: "Siap", TINJAU: "Tinjau", OTHER: "Tanpa indikasi BBM"
 };
 const statusIcons = {
   SIAP: "m3.5 8 3 3 6-6",
@@ -17,14 +19,14 @@ const statusIcons = {
   OTHER: "M5 8h6"
 };
 
-function useRows(session, query, revision) {
+function useRows(session, query, revision, retain = false) {
   const [response, setResponse] = useState(null);
   const [attempt, setAttempt] = useState(0);
   const key = revision + ":" + attempt + ":" + query;
   useEffect(() => {
     let current = true;
     requestIw29(session, "?" + query).then((data) => {
-      if (current) setResponse({ key, session, data });
+      if (current) setResponse({ key, query, session, data });
     }).catch((cause) => {
       if (current) setResponse({ key, session, error: cause.message });
     });
@@ -32,7 +34,9 @@ function useRows(session, query, revision) {
   }, [session, query, key]);
 
   const current = response?.key === key && response.session === session ? response : null;
-  return { data: current?.data, error: current?.error, retry: () => setAttempt((old) => old + 1) };
+  const previous = retain && response?.query === query && response.session === session ? response.data : undefined;
+  return { data: current ? current.data : previous, error: current?.error, loading: !current,
+    retry: () => setAttempt((old) => old + 1) };
 }
 
 function CandidateStatus({ row }) {
@@ -109,9 +113,10 @@ function CandidatesTable({ rows, selected, openDetail, onRealize }) {
           <td><CandidateStatus row={row} />{row.data.userStatus && <small>{row.data.userStatus}</small>}</td>
           <td className="detail-column description-cell"><span>{row.data.description || "—"}</span></td>
           <td className="detail-column date-cell">{wita.format(new Date(row.exported_at))}</td>
-          {onRealize && <td>{row.indication && row.valid_notif &&
+          {onRealize && <td>{row.valid_notif &&
             <button className="text-button realize-action" type="button"
-              aria-label={"Catat realisasi untuk " + row.notif} onClick={() => onRealize(row)}>Catat realisasi</button>}</td>}
+              aria-label={"Proses notifikasi " + row.notif}
+              onClick={(event) => onRealize(row, event.currentTarget)}>Proses notifikasi</button>}</td>}
         </tr>;
       })}</tbody>
     </table>
@@ -147,7 +152,7 @@ function RevisionHistory({ session, notification, revision }) {
   </section>;
 }
 
-function NotificationDetail({ row, session, revision, onClose, onRealize }) {
+function NotificationDetail({ row, session, revision, onClose, onRealize, onComplete }) {
   const heading = useRef(null);
   useEffect(() => { heading.current.focus(); }, []);
   const { data } = row;
@@ -171,27 +176,66 @@ function NotificationDetail({ row, session, revision, onClose, onRealize }) {
       <div className="full-field"><dt>Deskripsi SAP</dt><dd>{data.description || "—"}</dd></div>
       {row.reason && <div className="full-field"><dt>Alasan peninjauan</dt><dd>{row.reason}</dd></div>}
     </dl>
-    {onRealize && row.indication && row.valid_notif &&
-      <button type="button" className="primary detail-action" onClick={() => onRealize(row)}>Catat realisasi</button>}
+    {onRealize && row.valid_notif &&
+      <button type="button" className="primary detail-action"
+        onClick={(event) => onRealize(row, event.currentTarget)}>Proses notifikasi</button>}
+    {onComplete && row.valid_notif && <button type="button" className="secondary detail-action"
+      onClick={(event) => onComplete(row, event.currentTarget)}>Lengkapi SAP</button>}
     {row.valid_notif && <RevisionHistory session={session} notification={row.notif} revision={revision} />}
   </section>;
 }
 
-export default function Iw29({ session, revision, onRole, onRealize, hidden }) {
+export default function Iw29({ session, revision, onRole, hidden }) {
+  const link = new URLSearchParams(location.search);
+  const linkedNotif = link.get("notif") ?? "";
+  const initialNotif = /^\d{6,20}$/.test(linkedNotif) ? linkedNotif : "";
   const [view, setView] = useState("candidates");
-  const [status, setStatus] = useState("BBM");
-  const [search, setSearch] = useState("");
-  const [notif, setNotif] = useState("");
+  const [layout, setLayout] = useState(initialNotif ? "list" : "pipeline");
+  const [stage, setStage] = useState("ALL");
+  const [access, setAccess] = useState(null);
+  const [status, setStatus] = useState(initialNotif ? "ALL" : "BBM");
+  const [search, setSearch] = useState(initialNotif);
+  const [notif, setNotif] = useState(initialNotif);
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState(null);
+  const [operation, setOperation] = useState(null);
+  const [linkError, setLinkError] = useState("");
   const trigger = useRef(null);
   const restoreFocus = useRef(false);
   const report = useRef(null);
+  const changed = useRef(false);
+  const refreshedOpener = useRef(null);
 
-  const query = new URLSearchParams({ view, status, page, notif }).toString();
-  const result = useRows(session, query, revision);
-  const returnedRole = result.data?.role;
-  useEffect(() => { if (returnedRole) onRole(returnedRole); }, [returnedRole, onRole]);
+  const pipeline = view === "candidates" && access?.workflowAdmin && layout === "pipeline";
+  const query = new URLSearchParams({ view: pipeline ? "pipeline" : view, status, page, notif,
+    ...(pipeline && { stage }) }).toString();
+  const result = useRows(session, query, revision, Boolean(pipeline));
+  const returnedRole = result.data?.role ?? access?.role;
+  const returnedAdmin = result.data?.workflowAdmin ?? access?.workflowAdmin;
+  useEffect(() => {
+    if (result.data?.role) {
+      const { role, workflowAdmin } = result.data;
+      setAccess({ role, workflowAdmin });
+      onRole(role);
+    }
+  }, [result.data, onRole]);
+  useEffect(() => {
+    if (result.loading || !refreshedOpener.current) return;
+    if (!refreshedOpener.current.isConnected && document.activeElement === document.body) {
+      report.current?.focus({ preventScroll: true });
+    }
+    refreshedOpener.current = null;
+  }, [result.loading]);
+  useEffect(() => {
+    if (!initialNotif || link.get("aksi") !== "proses") return;
+    let active = true;
+    requestIw29(session, "?view=candidate&notif=" + encodeURIComponent(initialNotif)).then((payload) => {
+      if (!active) return;
+      if (payload.workflowAdmin) setOperation({ kind: "candidate", row: payload.row });
+      else setSelected(payload.row);
+    }).catch(error => { if (active) setLinkError(error.message); });
+    return () => { active = false; };
+  }, []);
   useEffect(() => {
     if (!selected && restoreFocus.current) {
       restoreFocus.current = false;
@@ -204,6 +248,10 @@ export default function Iw29({ session, revision, onRole, onRealize, hidden }) {
     setSelected(null);
     setPage(next);
   }
+  const openRequest = returnedAdmin ? (row, opener) => setOperation({ kind: "candidate", row, opener }) : undefined;
+  const openCompletion = returnedRole === "reviewer" && !returnedAdmin ?
+    (row, opener) => setOperation({ kind: "complete", row, opener }) : undefined;
+  const openDetail = (row, opener) => { trigger.current = opener; setSelected(row); };
 
   return <section className={"iw29-workspace" + (selected ? " has-detail" : "")} hidden={hidden}>
     <div className="page-heading iw29-heading"><h1>IW29</h1></div>
@@ -215,13 +263,26 @@ export default function Iw29({ session, revision, onRole, onRealize, hidden }) {
               if (view !== key) { setView(key); changePage(0); }
             }}>{label}</button>)}
         </nav>
+        {view === "candidates" && returnedRole && <div className="iw29-operation-bar">
+          {returnedAdmin && <div className="pipeline-layout" role="group" aria-label="Tampilan kandidat">
+            {[["pipeline", "Pipeline"], ["list", "Daftar SAP"]].map(([key, label]) =>
+              <button type="button" key={key} className="secondary" aria-pressed={layout === key} onClick={() => {
+                if (layout !== key) { setLayout(key); changePage(0); }
+              }}>{label}</button>)}
+          </div>}
+          <button type="button" className="secondary"
+            onClick={(event) => setOperation({ kind: "manual", opener: event.currentTarget })}>Input penyaluran manual</button>
+        </div>}
         {view === "candidates" && <form className="filters iw29-filters" onSubmit={(event) => {
           event.preventDefault();
+          if (pipeline && status === "BBM" && search) setStatus("ALL");
           setNotif(search);
           changePage(0);
         }}>
-          <label>Status<select value={status} onChange={(event) => { setStatus(event.target.value); changePage(0); }}>
-            {Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          <label>{pipeline ? "Cakupan SAP" : "Status"}<select value={status} onChange={(event) => { setStatus(event.target.value); changePage(0); }}>
+            {Object.entries(labels).map(([value, label]) => <option key={value} value={value}>
+              {pipeline && value === "BBM" ? "Kandidat BBM dan tercatat" : label}
+            </option>)}
           </select></label>
           <label>Nomor notifikasi<input value={search} onChange={(event) => setSearch(event.target.value)}
             inputMode="numeric" pattern="[0-9]*" maxLength={20} placeholder="Awalan nomor" /></label>
@@ -230,18 +291,36 @@ export default function Iw29({ session, revision, onRole, onRealize, hidden }) {
             setStatus("BBM"); setSearch(""); setNotif(""); changePage(0);
           }}>Reset filter</button>}
         </form>}
+        {pipeline && <PipelineStages stage={stage} counts={result.data?.counts} loading={result.loading}
+          onChange={value => {
+            if (value !== stage) { setStage(value); changePage(0); }
+          }} onRefresh={result.retry} />}
         <LoadState result={result} loading="Memuat data IW29…" />
+        {linkError && <p className="error" role="alert">{linkError}</p>}
         {result.data && (result.data.rows.length === 0 ? <p className="empty">
-          {view === "imports" ? "Belum ada file IW29 yang diimpor." :
+          {view === "imports" ? "Belum ada file IW29 yang diimpor." : pipeline ? "Tidak ada notifikasi pada tahap dan cakupan ini." :
             status !== "BBM" || notif ? "Tidak ada kandidat yang cocok. Ubah status atau awalan nomor notifikasi." :
             "Belum ada kandidat BBM dari hasil impor IW29."}
-        </p> : view === "imports" ? <ImportsTable rows={result.data.rows} /> :
-          <CandidatesTable rows={result.data.rows} selected={selected} onRealize={onRealize}
-            openDetail={(row, button) => { trigger.current = button; setSelected(row); }} />)}
+        </p> : view === "imports" ? <ImportsTable rows={result.data.rows} /> : pipeline ?
+          <CandidatePipeline rows={result.data.rows} selected={selected} onRealize={openRequest} openDetail={openDetail} /> :
+          <CandidatesTable rows={result.data.rows} selected={selected} onRealize={openRequest}
+            openDetail={openDetail} />)}
         {result.data && <Pagination page={page} setPage={changePage} more={result.data.more} label="Halaman laporan IW29" />}
       </section>
       {selected && <NotificationDetail key={selected.snapshot_key} row={selected} session={session} revision={revision}
-        onRealize={onRealize} onClose={() => { restoreFocus.current = true; setSelected(null); }} />}
+        onRealize={selected.fuel_status === "SHEETS" ? undefined : openRequest} onComplete={openCompletion}
+        onClose={() => { restoreFocus.current = true; setSelected(null); }} />}
     </div>
+    {operation && <BbmOperation session={session} operation={operation} opener={operation.opener}
+      onChanged={() => { changed.current = true; }}
+      onClose={() => {
+        setOperation(null);
+        if (changed.current && pipeline) {
+          refreshedOpener.current = operation.opener;
+          result.retry();
+        }
+        changed.current = false;
+        if (!operation.opener?.isConnected) requestAnimationFrame(() => report.current?.focus({ preventScroll: true }));
+      }} />}
   </section>;
 }

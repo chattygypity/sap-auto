@@ -1,4 +1,4 @@
-import { loadProfile, saveProfile, clearProfile, saveUpload, removeUpload, loadUploads } from './store.js';
+import { loadProfile, saveProfile, clearProfile, saveUpload, removeUpload, loadUploads, releaseUpload, discardDraft } from './store.js';
 import { decodePhoto, fullFrame, isCropped, preparePhoto } from './photo.js';
 import { assessAiReadings } from './review.js';
 import { supabase } from '../supabase.js';
@@ -7,10 +7,12 @@ import './styles.css';
 const $ = id => document.getElementById(id);
 const screen = $('screen');
 const dialog = $('capture');
+const proofDialog = $('proof-preview');
+const proofContent = $('proof-content');
 const kilometers = new Intl.NumberFormat('id-ID');
 const clock = new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Makassar' });
-const labels = { ACTIVE: 'Dalam perjalanan',
-  REVIEW: 'Perlu ditinjau', VERIFIED: 'Tervalidasi', CANCELLED: 'Dibatalkan' };
+const labels = { WAITING: 'Menunggu berangkat', ACTIVE: 'Dalam perjalanan',
+  REVIEW: 'Selesai · Perlu ditinjau', VERIFIED: 'Selesai · Tervalidasi', CANCELLED: 'Dibatalkan' };
 const assignmentLabels = { PENDING: 'Menunggu persetujuan', APPROVED: 'Disetujui', REJECTED: 'Ditolak', CANCELLED: 'Dibatalkan', EXPIRED: 'Kedaluwarsa' };
 const statusTone = { ACTIVE: 'info', REVIEW: 'pending', VERIFIED: 'positive', APPROVED: 'positive',
   PENDING: 'pending', REJECTED: 'negative' };
@@ -19,12 +21,51 @@ let selection = fullFrame, drag, savingPhoto = false;
 const offlineOwner = 'sap-auto-web-odometer-owner';
 let session, authGeneration = 0, refreshAgain = false, installPrompt;
 let retryTimer, retryCount = 0;
+let reviewFilter = 'all';
+let reviewQuery = '';
+const openTripDetails = new Set();
 
 function el(tag, text, className) {
   const node = document.createElement(tag);
   if (text !== undefined) node.textContent = text;
   if (className) node.className = className;
   return node;
+}
+
+const iconPaths = {
+  camera: 'M3 6h4l2-2h6l2 2h4v13H3z M15 12.5a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  route: 'M7 5a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M21 19a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M7 5h10a3.5 3.5 0 0 1 0 7H7a3.5 3.5 0 0 0 0 7h10',
+  send: 'M22 2 7 17 M22 2 15 22l-4-9-9-4z',
+  clock: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M12 6v6l4 2',
+  key: 'M10 14a6 6 0 1 0-1.5-4L3 15.5V21h5v-3h3v-3z M16 6h.01',
+  inbox: 'M3 14l3-9h12l3 9v6H3z M3 14h5l2 2h4l2-2h5',
+  warning: 'M12 3 2 21h20L12 3z M12 9v5m0 3h.01',
+  check: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M7 12l3 3 7-7',
+  car: 'M4 17v3m16-3v3M3 12l3-7h12l3 7v5H3z M3 12h18M7 14h1m8 0h1',
+  list: 'M8 5H4v16h16V5h-4 M8 3h8v4H8z M8 12h8m-8 4h8',
+  inspect: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0 M15 15l6 6 M7 11h6m-3-3v6',
+  save: 'M4 3h13l3 3v15H4z M8 3v6h8V3 M8 21v-8h8v8'
+};
+
+function icon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', 'odo-icon');
+  const path = document.createElementNS(svg.namespaceURI, 'path');
+  path.setAttribute('d', iconPaths[name]);
+  svg.append(path);
+  return svg;
+}
+
+function withIcon(node, name) {
+  node.classList.add('with-icon');
+  node.prepend(icon(name));
+  return node;
+}
+
+function sectionTitle(title, symbol) {
+  return withIcon(el('h2', title), symbol);
 }
 
 function card(title, ...children) {
@@ -74,6 +115,13 @@ function field(label, name, spec = {}) {
   const wrapper = el('label', label);
   const input = el(spec.choices ? 'select' : 'input');
   input.required = spec.required ?? true;
+  if (spec.markRequired && input.required) {
+    const caption = el('span', label);
+    const mark = el('span', ' *', 'required-mark');
+    mark.setAttribute('aria-hidden', 'true');
+    caption.append(mark);
+    wrapper.replaceChildren(caption);
+  }
   input.name = name;
   if (spec.choices) {
     input.append(new Option('Pilih', ''));
@@ -121,13 +169,17 @@ function imageBase64(blob) {
   });
 }
 
-async function syncUploads(queue, owner, generation) {
+async function syncUploads(queue, profile, owner, generation) {
   let count = 0;
+  const blocked = new Set();
+  const confirmedStart = profile.active?.start || Number.isInteger(profile.active?.finalStart) ? profile.active.id : null;
   for (const entry of queue) {
-    if (entry.failure || generation !== authGeneration) break;
+    if (generation !== authGeneration) break;
+    if (entry.stage === 'start' && entry.failure && entry.tripId !== confirmedStart) blocked.add(entry.tripId);
+    if (entry.failure || entry.awaitingReport || blocked.has(entry.tripId)) continue;
     try {
       const input = { tripId: entry.tripId, uploadId: entry.uploadId, stage: entry.stage, at: entry.at,
-        vehicleId: entry.vehicleId, destination: entry.destination, png: await imageBase64(entry.blob) };
+        vehicleId: entry.vehicleId, destination: entry.destination, pool: entry.pool, png: await imageBase64(entry.blob) };
       if (entry.contextBlob) input.contextPng = await imageBase64(entry.contextBlob);
       if (generation !== authGeneration) break;
       await rpc('capture', input, owner);
@@ -136,7 +188,8 @@ async function syncUploads(queue, owner, generation) {
     } catch (error) {
       if ([400, 403, 404, 409, 413, 422].includes(error.status)) {
         await saveUpload({ ...entry, failure: error.message });
-        break;
+        if (entry.stage === 'start' && entry.tripId !== confirmedStart) blocked.add(entry.tripId);
+        continue;
       }
       throw error;
     }
@@ -158,7 +211,7 @@ async function refresh() {
     if (generation !== authGeneration) return;
     online = true;
     const queue = await loadUploads(latest.actor.id);
-    if (await syncUploads(queue, owner, generation)) latest = await rpc('state', {}, owner);
+    if (await syncUploads(queue, latest, owner, generation)) latest = await rpc('state', {}, owner);
     if (generation !== authGeneration) return;
     const remaining = await loadUploads(latest.actor.id);
     if (generation !== authGeneration) return;
@@ -168,8 +221,8 @@ async function refresh() {
     clearTimeout(retryTimer);
     notice();
     if (latest.actor.id) {
-      const { actor, vehicles, assignments, active } = latest;
-      await saveProfile({ actor: { ...actor, admin: false }, vehicles, assignments, active, trips: [] });
+      const { actor, vehicles, assignments, active, pendingTrip } = latest;
+      await saveProfile({ actor: { ...actor, admin: false }, vehicles, assignments, active, pendingTrip, trips: [] });
       if (generation === authGeneration) localStorage.setItem(offlineOwner, owner);
     } else localStorage.removeItem(offlineOwner);
     if (generation === authGeneration) render();
@@ -193,7 +246,7 @@ async function refresh() {
         mode = 'driver';
         render();
         notice('Koneksi belum tersedia. Foto disimpan di perangkat sampai berhasil dikirim.');
-        if (session && navigator.onLine && uploads.length && retryCount < 3) {
+        if (session && navigator.onLine && uploads.some(item => !item.awaitingReport) && retryCount < 3) {
           clearTimeout(retryTimer);
           retryTimer = setTimeout(refresh, 750 * 2 ** retryCount++);
         }
@@ -213,6 +266,7 @@ function renderLogin(message) {
   $('refresh').hidden = true;
   $('logout').hidden = !session;
   $('mode').hidden = true;
+  delete document.body.dataset.odoView;
   $('page-heading').hidden = true;
   screen.classList.add('login-screen');
   $('connection').textContent = '';
@@ -243,7 +297,8 @@ function render() {
   $('logout').hidden = false;
   $('connection').dataset.state = online ? 'online' : 'offline';
   $('page-title').textContent = mode === 'admin' ? 'Panel Odometer' : 'Perjalanan saya';
-  $('page-actor').textContent = actor.name || (mode === 'admin' ? 'Admin' : 'Pengemudi');
+  document.body.dataset.odoView = mode;
+  $('page-actor').textContent = mode === 'admin' ? actor.name || 'Admin' : '';
   $('page-heading').hidden = false;
   screen.classList.remove('login-screen');
   const nav = $('mode');
@@ -302,48 +357,200 @@ function assignmentCard(item) {
   return node;
 }
 
+function driverProfile(assignments, vehicleId, active) {
+  const actor = data.actor.name || 'Pengemudi';
+  const initials = actor.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase();
+  const identity = el('div', undefined, 'driver-identity');
+  const avatar = el('span', initials, 'driver-avatar');
+  avatar.setAttribute('aria-hidden', 'true');
+  const name = el('div');
+  name.append(el('strong', actor), el('p', 'Pengemudi operasional'));
+  identity.append(avatar, name, active?.status === 'WAITING' ? badge('Menunggu berangkat', 'pending')
+    : active ? badge('Perjalanan aktif', 'positive')
+    : assignments.length ? badge('Tugas aktif', 'positive') : badge('Tanpa tugas aktif'));
+
+  const vehicle = el('div', undefined, 'driver-vehicle');
+  const plate = el('strong', undefined, 'driver-plate');
+  const expiresAt = el('time');
+  const expiry = withIcon(el('span', undefined, 'driver-expiry'), 'clock');
+  expiry.append(expiresAt);
+  const vehicleDetail = el('div');
+  const expiryDetail = el('div');
+  vehicleDetail.append(el('span', 'Kendaraan ditugaskan', 'eyebrow'), plate);
+  expiryDetail.append(el('span', 'Berlaku hingga', 'eyebrow'), expiry);
+  vehicle.append(vehicleDetail, expiryDetail);
+
+  const showVehicle = id => {
+    const assignment = assignments.find(item => item.vehicleId === id);
+    plate.textContent = assignment ? assignmentIdentity(assignment).plate
+      : active?.plate || (assignments.length ? 'Pilih kendaraan' : '—');
+    expiresAt.textContent = assignment ? time(assignment.expiresAt) : '—';
+    if (assignment) expiresAt.dateTime = assignment.expiresAt;
+    else expiresAt.removeAttribute('datetime');
+  };
+  showVehicle(vehicleId);
+
+  const profile = card(null, identity, vehicle);
+  profile.classList.add('driver-profile');
+  return { profile, showVehicle };
+}
+
+function driverReading(stage, trip, upload, action) {
+  const start = stage === 'start';
+  const section = el('div', undefined, 'driver-reading' + (start ? '' : ' is-end'));
+  const heading = el('div', undefined, 'card-heading');
+  const title = el('h3', undefined, 'capture-step');
+  const step = el('span', start ? '1' : '2', 'step-number');
+  step.setAttribute('aria-hidden', 'true');
+  title.append(step, start ? 'Odometer awal' : 'Odometer akhir');
+  const proof = trip?.[stage];
+  const value = start ? trip?.finalStart : trip?.finalEnd;
+  const status = upload?.failure ? ['Gagal dikirim', 'negative'] : upload?.awaitingReport ? ['Foto siap', 'positive']
+    : upload ? ['Di antrean', 'info'] : proof ? ['Foto tersimpan', 'positive'] : ['Belum difoto', 'neutral'];
+  heading.append(title, badge(...status));
+  const row = el('div', undefined, 'driver-reading-row');
+  row.append(withIcon(action, 'camera'));
+  const display = Number.isInteger(value) ? km(value) : proof || upload ? 'Menunggu validasi' : start ? 'Nilai km awal' : 'Nilai km akhir';
+  row.append(el('span', display, 'km-display' + (Number.isInteger(value) ? ' has-value' : '')));
+  section.append(heading, row);
+  return section;
+}
+
+async function releaseReport(item) {
+  const generation = authGeneration;
+  await releaseUpload(item.uploadId, item.owner);
+  const remaining = await loadUploads(item.owner);
+  if (generation !== authGeneration) return;
+  uploads = remaining;
+  render();
+  await refresh();
+  if (generation !== authGeneration) return;
+  const pending = uploads.find(entry => entry.uploadId === item.uploadId);
+  notice(pending?.failure || (pending ? 'Laporan masuk antrean pengiriman.' : 'Laporan perjalanan dikirim ke admin.'), Boolean(pending?.failure));
+}
+
 function driverScreen() {
-  const allowed = new Set(data.assignments.filter(isCurrentAssignment).map(a => a.vehicleId));
-  const available = data.vehicles.filter(v => allowed.has(v.id));
-  const pendingStart = uploads.find(entry => entry.stage === 'start');
-  const pendingTrip = pendingStart && { id: pendingStart.tripId, plate: pendingStart.plate,
-    destination: pendingStart.destination, startAt: pendingStart.at };
-  const active = pendingTrip?.id === data.active?.id ? pendingTrip : data.active || pendingTrip;
-  const current = active ? activeCard(active) : available.length ?
-    card('Mulai perjalanan', form('Foto odometer awal',
-      input => openCapture({ ...input, tripId: crypto.randomUUID(), stage: 'start',
-        plate: data.vehicles.find(v => v.id === input.vehicleId)?.plate }),
-      field('Nomor polisi', 'vehicleId', { choices: vehicleChoices(available), value: available.length === 1 ? available[0].id : '' }),
-      field('Tujuan', 'destination'))) :
-    card('Mulai perjalanan', el('p', online ? 'Pilih kendaraan di bawah untuk mengajukan penugasan.' : 'Sambungkan perangkat untuk mengajukan kendaraan.', 'muted'));
-  const assignment = card('Penugasan kendaraan');
-  if (online) assignment.append(form('Ajukan kendaraan',
-    input => mutate('requestVehicle', { ...input, id: crypto.randomUUID() }, 'Pengajuan dikirim ke admin.'),
-    field('Kendaraan aktif', 'vehicleId', { choices: vehicleChoices() })));
-  for (const item of data.assignments) assignment.append(assignmentCard(item));
-  const history = card('Riwayat perjalanan');
-  if (!data.trips.length) history.append(el('p', online ? 'Belum ada perjalanan selesai.' : 'Riwayat tersedia saat terhubung.', 'muted'));
-  for (const trip of data.trips) history.append(tripCard(trip, false));
-  return [...(uploads.length ? [uploadCard()] : []), current, assignment, history];
-}
+  const assignments = data.assignments.filter(isCurrentAssignment);
+  const available = data.vehicles.filter(v => assignments.some(a => a.vehicleId === v.id));
+  const pending = data.pendingTrip;
+  const pendingStart = uploads.find(entry => entry.stage === 'start' && !entry.failure &&
+    (pending ? entry.tripId === pending.id : !entry.pool));
+  const active = data.active || (pendingStart && { id: pendingStart.tripId, vehicleId: pendingStart.vehicleId,
+    plate: pendingStart.plate, destination: pendingStart.destination, startAt: pendingStart.at, notif: pending?.notif });
+  const task = active || pending;
+  const vehicleId = task?.vehicleId || (available.length === 1 ? available[0].id : '');
+  const { profile, showVehicle } = driverProfile(assignments, vehicleId, task);
+  const startUpload = uploads.find(item => item.tripId === active?.id && item.stage === 'start');
+  const endUpload = uploads.find(item => item.tripId === active?.id && item.stage === 'end');
 
-function activeCard(trip) {
-  const endQueued = uploads.some(entry => entry.tripId === trip.id && entry.stage === 'end');
-  const result = card('Perjalanan aktif', badge(trip.plate, 'info'), el('h3', trip.destination),
-    el('p', time(trip.startAt), 'muted'), readings(trip));
-  if (endQueued) result.append(el('p', 'Foto akhir menunggu pengiriman.', 'muted'));
-  else if (!trip.start && !uploads.some(entry => entry.tripId === trip.id && entry.stage === 'start')) {
-    result.append(el('p', 'Foto awal belum selesai dikirim. Buka perangkat yang mengambil foto untuk melanjutkan.', 'muted'));
+  const heading = el('div', undefined, 'section-heading card-heading');
+  heading.append(sectionTitle('Catat perjalanan baru', 'route'), badge('Validasi admin', 'info'));
+  const current = card(null, heading);
+  current.classList.add('driver-trip');
+  const startForm = form('Ambil foto awal', input => {
+    if (pending) {
+      openCapture({ tripId: pending.id, stage: 'start', pool: true, vehicleId: pending.vehicleId,
+        plate: pending.plate, destination: pending.destination });
+      return;
+    }
+    const destination = input.destination.trim();
+    if (!destination) throw new Error('Isi tujuan atau lokasi perjalanan.');
+    openCapture({ vehicleId: input.vehicleId, destination, tripId: crypto.randomUUID(), stage: 'start',
+      plate: available.find(vehicle => vehicle.id === input.vehicleId)?.plate });
+  });
+  const startButton = startForm.lastElementChild;
+  startButton.disabled = Boolean(active) || (!pending && !available.length);
+  if (task) {
+    const details = el('div', undefined, 'driver-destination');
+    details.append(el('span', 'Tujuan / lokasi perjalanan'), el('strong', task.destination));
+    if (task.notif) details.append(el('p', 'Notifikasi ' + task.notif, 'muted'));
+    details.append(badge(active ? 'Dalam perjalanan' : 'Menunggu berangkat', active ? 'info' : 'pending'));
+    startForm.prepend(details);
+  } else {
+    const destination = field('Tujuan / lokasi perjalanan', 'destination', { markRequired: true });
+    const destinationInput = destination.querySelector('input');
+    destinationInput.placeholder = 'Masukkan tujuan';
+    destinationInput.disabled = !available.length;
+    startForm.prepend(destination);
+    if (available.length > 1) {
+      const vehicle = field('Nomor polisi', 'vehicleId', { choices: vehicleChoices(available), markRequired: true });
+      const select = vehicle.querySelector('select');
+      select.addEventListener('change', () => showVehicle(select.value));
+      startForm.prepend(vehicle);
+    } else {
+      const vehicle = el('input');
+      vehicle.type = 'hidden';
+      vehicle.name = 'vehicleId';
+      vehicle.value = vehicleId;
+      startForm.prepend(vehicle);
+    }
   }
-  else result.append(button('Foto odometer akhir', () => openCapture({ tripId: trip.id, stage: 'end', plate: trip.plate })));
-  return result;
+  startForm.append(driverReading('start', active, startUpload, startButton));
+  current.append(startForm);
+  const endButton = button('Ambil foto akhir', () => openCapture({ tripId: active.id, stage: 'end', pool: Boolean(active.notif), plate: active.plate }), 'end-capture');
+  endButton.disabled = !(active?.start || Number.isInteger(active?.finalStart) || (startUpload && !startUpload.failure)) ||
+    Boolean(endUpload);
+  current.append(driverReading('end', active, endUpload, endButton));
+  if (active && !active.start && !Number.isInteger(active.finalStart) && !startUpload) {
+    current.append(el('p', 'Lanjutkan foto awal di perangkat yang memulai perjalanan.', 'muted'));
+  } else if (!task && !available.length) {
+    current.append(el('p', online ? 'Menunggu penugasan dari Admin Sarana BBM.'
+      : 'Sambungkan perangkat untuk memuat penugasan.', 'muted'));
+  }
+  const estimate = el('div', undefined, 'distance-estimate');
+  const distance = Number.isInteger(active?.distance) ? km(active.distance) : '— km';
+  estimate.append(el('span', 'Estimasi jarak trip'), el('strong', distance));
+  const report = withIcon(button('Kirim laporan trip ke admin', () => releaseReport(endUpload), 'send-report'), 'send');
+  report.disabled = !endUpload?.awaitingReport || (Boolean(startUpload?.failure) && !active?.start &&
+    !Number.isInteger(active?.finalStart));
+  current.append(estimate);
+  if (!task?.notif || endUpload?.awaitingReport) current.append(report);
+  if (endUpload?.awaitingReport) {
+    current.append(discardDraftButton(endUpload));
+  }
+
+  const history = card('Riwayat trip terakhir Anda');
+  history.classList.add('driver-history');
+  if (!data.trips.length) history.append(el('p', online ? 'Belum ada perjalanan selesai.' : 'Riwayat tersedia saat terhubung.', 'muted'));
+  for (const trip of data.trips) {
+    const item = el('details', undefined, 'history-item');
+    const row = el('summary', undefined, 'history-summary');
+    const meta = el('div');
+    meta.append(el('strong', trip.plate + ' · ' + trip.destination),
+      el('p', [trip.notif && 'Notifikasi ' + trip.notif, time(trip.startAt)].filter(Boolean).join(' · '), 'muted'));
+    row.append(meta, badge(labels[trip.status] || trip.status, statusTone[trip.status]));
+    item.append(row, readings(trip));
+    if (Number.isInteger(trip.distance)) item.append(el('p', 'Jarak tempuh ' + km(trip.distance), 'history-distance'));
+    history.append(item);
+  }
+
+  const assignment = el('details', undefined, 'card driver-assignments');
+  assignment.open = !available.length && !active;
+  assignment.append(el('summary', 'Penugasan kendaraan'));
+  const actions = el('div', undefined, 'stack');
+  for (const item of data.assignments) actions.append(assignmentCard(item));
+  assignment.append(actions);
+  const queued = uploads.filter(item => !item.awaitingReport || item !== endUpload);
+  return [profile, current, ...(queued.length ? [uploadCard(queued)] : []), history, ...(data.assignments.length ? [assignment] : [])];
 }
 
-function uploadCard() {
+function discardDraftButton(item) {
+  return button('Hapus foto akhir', async () => {
+    if (!window.confirm('Hapus foto akhir dari perangkat ini?')) return;
+    await discardDraft(item.uploadId, item.owner);
+    await refresh();
+  }, 'secondary discard-draft');
+}
+
+function uploadCard(queued) {
   const queue = card('Antrean unggahan');
-  for (const item of uploads) {
+  for (const item of queued) {
     const heading = el('p', (item.stage === 'start' ? 'Foto awal' : 'Foto akhir') + ' · ' + item.plate);
     queue.append(heading);
+    if (item.awaitingReport) {
+      queue.append(el('p', 'Foto akhir ini tersimpan di perangkat untuk perjalanan sebelumnya.', 'muted'), discardDraftButton(item));
+      continue;
+    }
     if (!item.failure) continue;
     const actions = el('div', undefined, 'actions');
     actions.append(button('Coba lagi', async () => {
@@ -351,7 +558,7 @@ function uploadCard() {
       await refresh();
     }, 'secondary'), button('Buang foto', async () => {
       if (item.stage === 'start' && uploads.some(u => u.tripId === item.tripId && u.stage === 'end')) {
-        throw new Error('Buang foto akhir dari antrean terlebih dahulu.');
+        throw new Error('Hapus foto akhir terlebih dahulu.');
       }
       if (window.confirm('Hapus foto yang belum berhasil dikirim dari perangkat ini?')) {
         await removeUpload(item.uploadId);
@@ -360,22 +567,70 @@ function uploadCard() {
     }, 'secondary danger'));
     queue.append(el('p', item.failure, 'muted'), actions);
   }
-  queue.append(button('Kirim ulang', refresh, 'secondary'));
+  if (queued.some(item => !item.awaitingReport)) queue.append(button('Kirim ulang', refresh, 'secondary'));
   return queue;
 }
 
-async function openProof(tripId, stage, context) {
-  const tab = window.open('about:blank', '_blank');
-  if (!tab) throw new Error('Izinkan tab baru untuk membuka foto.');
-  tab.opener = null;
+async function showProof(container, tripId, stage, context) {
+  const status = el('span', 'Memuat foto…', 'proof-status');
+  status.setAttribute('role', 'status');
+  container.replaceChildren(status);
   try {
     const { url } = await rpc('proof', { tripId, stage, context });
-    tab.location.replace(url);
+    if (!status.isConnected) return;
+    const image = el('img');
+    image.alt = (context ? 'Konteks panel' : 'Foto odometer') + (stage === 'start' ? ' awal' : ' akhir');
+    image.referrerPolicy = 'no-referrer';
+    image.hidden = true;
+    image.addEventListener('load', () => {
+      image.hidden = false;
+      status.remove();
+    }, { once: true });
+    image.addEventListener('error', () => {
+      status.textContent = 'Foto gagal dimuat. Buka kembali untuk mencoba lagi.';
+      image.remove();
+    }, { once: true });
+    container.append(image);
+    image.src = url;
   } catch (error) {
-    tab.close();
-    throw error;
+    status.textContent = error.message || 'Foto tidak dapat dibuka.';
   }
 }
+
+function proofControls(trip, stage, proof) {
+  const controls = el('div', undefined, 'proof-controls');
+  const inline = el('div', undefined, 'proof-inline');
+  inline.id = 'proof-' + trip.id + '-' + stage;
+  inline.hidden = true;
+  const label = proof.hasContext ? 'Buka foto potongan' : 'Buka foto';
+  const toggle = button(label, async () => {
+    const open = inline.hidden;
+    inline.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+    toggle.textContent = open ? 'Sembunyikan foto' : label;
+    if (open) await showProof(inline, trip.id, stage, false);
+    else inline.replaceChildren();
+  }, 'secondary');
+  toggle.setAttribute('aria-controls', inline.id);
+  toggle.setAttribute('aria-expanded', 'false');
+  controls.append(toggle, inline);
+  if (proof.hasContext) {
+    const contextButton = el('button', 'Buka konteks panel', 'secondary proof-context');
+    contextButton.type = 'button';
+    contextButton.setAttribute('aria-haspopup', 'dialog');
+    contextButton.addEventListener('click', () => {
+      $('proof-title').textContent = 'Konteks panel odometer ' + (stage === 'start' ? 'awal' : 'akhir') + ' · ' + trip.plate;
+      proofDialog.showModal();
+      void showProof(proofContent, trip.id, stage, true);
+    });
+    controls.append(contextButton);
+  }
+  return controls;
+}
+
+proofDialog.addEventListener('close', () => {
+  if (!proofDialog.open) proofContent.replaceChildren();
+});
 
 function readings(trip, admin = false) {
   const container = el('div', undefined, 'readings');
@@ -383,40 +638,37 @@ function readings(trip, admin = false) {
     const reading = el('div', undefined, 'reading');
     const proof = trip[stage];
     const display = proof && !Number.isInteger(value) ? 'Menunggu admin' : km(value);
-    reading.append(el('span', label), el('strong', display));
+    const heading = el('div', undefined, 'reading-heading');
+    heading.append(el('span', label, 'eyebrow'));
+    reading.append(heading, el('strong', display, proof && !Number.isInteger(value) ? 'reading-pending' : ''));
+
     if (admin && proof) {
       const ai = proof.ai;
       if (ai?.status === 'RUNNING') reading.append(el('p', 'Foto sedang dibaca.', 'muted'));
       if (ai?.status === 'FAILED') reading.append(el('p', 'Foto belum terbaca. Periksa bukti atau coba lagi.', 'muted'));
       if (ai?.status === 'READY') {
         const reader = ai.read.reader?.startsWith('seven-segment-') ? 'LCD' : 'Gemini';
-        reading.append(el('p', Number.isInteger(ai.read.value) ? 'Usulan ' + reader + ' · ' + km(ai.read.value)
-          : ai.read.raw ? 'Digit ' + reader + ' · ' + ai.read.raw : reader + ' perlu pemeriksaan foto.'));
+        heading.append(badge(Number.isInteger(ai.read.value) ? 'Usulan ' + reader + ' · ' + km(ai.read.value)
+          : ai.read.raw ? 'Digit ' + reader + ' · ' + ai.read.raw : reader + ' perlu pemeriksaan foto.', 'info'));
         if (ai.read.reason) reading.append(el('p', ai.read.reason, 'muted'));
       }
-      const links = el('div', undefined, 'actions');
-      links.append(button(proof.hasContext ? 'Buka foto potongan' : 'Buka foto', () => openProof(trip.id, stage, false), 'secondary'));
-      if (proof.hasContext) links.append(button('Buka konteks panel', () => openProof(trip.id, stage, true), 'secondary'));
-      reading.append(links);
+      reading.append(proofControls(trip, stage, proof));
     }
     container.append(reading);
   }
   return container;
 }
 
-function tripCard(trip, admin) {
-  const entry = el('article', undefined, 'item');
-  const header = el('div', undefined, 'card-heading');
-  header.append(el('h3', trip.plate + ' · ' + trip.destination), badge(labels[trip.status], statusTone[trip.status]));
-  entry.append(header, el('p', [admin ? trip.driverName : '', time(trip.startAt)].filter(Boolean).join(' · '), 'muted'),
-    readings(trip, admin));
-  if (Number.isInteger(trip.distance)) entry.append(el('strong', 'Jarak ' + km(trip.distance)));
+function tripDetails(trip) {
+  const entry = el('div', undefined, 'trip-details');
+  entry.append(readings(trip, true));
+  if (trip.notif) return entry;
   const details = el('details', undefined, 'details');
   details.append(el('summary', 'ID perjalanan'), el('code', trip.id));
-  entry.append(details);
-  if (admin && trip.endAt) {
+  if (trip.endAt) {
     const assessment = assessAiReadings(trip);
-    if (assessment.warning) entry.append(el('p', assessment.warning, 'warning'));
+    if (assessment.warning) entry.append(withIcon(el('p', assessment.warning, 'warning'), 'warning'));
+    entry.append(details);
     const photos = [trip.start, trip.end];
     if (data.aiAvailable && photos.every(Boolean) && photos.some(proof => !proof.ai || proof.ai.status === 'FAILED')) {
       const readLabel = data.lcdPilot ? 'Baca foto odometer' : 'Baca foto dengan Gemini';
@@ -452,7 +704,8 @@ function tripCard(trip, admin) {
       fields, field('Alasan', 'reason', { max: 250 })));
     entry.append(review);
   }
-  if (admin && trip.status === 'ACTIVE') {
+  if (!trip.endAt) entry.append(details);
+  if (trip.status === 'ACTIVE') {
     const cancel = el('details', undefined, 'details');
     cancel.append(el('summary', 'Batalkan perjalanan aktif'), form('Batalkan perjalanan',
       input => mutate('cancel', { tripId: trip.id, revision: trip.revision, reason: input.reason }, 'Perjalanan dibatalkan.'),
@@ -462,91 +715,131 @@ function tripCard(trip, admin) {
   return entry;
 }
 
-function adminAssignmentsTable(items, isRequest, duration) {
-  const title = isRequest ? 'Pengajuan kendaraan' : 'Penugasan aktif dan dibatalkan';
-  const panel = card(title);
-  panel.classList.add('registry');
-  if (!items.length) {
-    panel.append(el('p', isRequest ? 'Tidak ada pengajuan baru.' : 'Belum ada penugasan aktif atau dibatalkan.', 'muted empty'));
-    return panel;
-  }
+const tripColumns = ['Kendaraan', 'Bukti', 'Notifikasi', 'Pengemudi', 'Tujuan', 'Status',
+  'Awal', 'Akhir', 'Jarak', 'Waktu (WITA)'];
 
-  const table = el('table', undefined, 'assignment-table');
-  table.append(el('caption', title, 'sr-only'));
-  const heading = table.createTHead().insertRow();
-  for (const text of ['Pengemudi', 'Nomor polisi', 'Status', 'Masa berlaku / keterangan', 'Aksi']) {
-    const cell = el('th', text);
-    cell.scope = 'col';
-    heading.append(cell);
+function tripRows(trip) {
+  const row = el('tr', undefined, 'trip-row');
+  const vehicle = el('th');
+  vehicle.scope = 'row';
+  vehicle.append(el('span', trip.plate, 'plate trip-plate'));
+  const evidence = el('td');
+  const notification = el('td', trip.notif ? undefined : '—');
+  if (trip.notif) {
+    const link = el('a', trip.notif);
+    link.href = '/?aksi=proses&notif=' + encodeURIComponent(trip.notif);
+    link.setAttribute('aria-label', 'Buka notifikasi ' + trip.notif + ' di IW29');
+    notification.append(link);
   }
-
-  const body = table.createTBody();
-  for (const item of items) {
-    const { plate, driver, label, tone } = assignmentIdentity(item);
-    const row = body.insertRow();
-    const name = el('th', driver);
-    name.scope = 'row';
-    row.append(name);
-    row.insertCell().append(el('span', plate, 'plate'));
-    row.insertCell().append(badge(label, tone));
-    const context = row.insertCell();
-    if (item.status === 'CANCELLED') {
-      context.append(el('p', item.cancelReason || 'Alasan tidak tercatat.'));
-      if (item.cancelledAt) context.append(el('small', time(item.cancelledAt), 'muted'));
+  const status = el('td');
+  status.append(badge(labels[trip.status] || trip.status, statusTone[trip.status]));
+  const timestamp = trip.startAt || trip.assignedAt;
+  const timeCell = el('td');
+  if (timestamp) {
+    const stamp = el('time', clock.format(new Date(timestamp)));
+    stamp.dateTime = timestamp;
+    timeCell.append(stamp);
+  } else timeCell.textContent = '—';
+  row.append(vehicle, evidence, notification, el('td', trip.driverName), el('td', trip.destination), status,
+    el('td', km(trip.finalStart), 'trip-number'), el('td', km(trip.finalEnd), 'trip-number'),
+    el('td', km(trip.distance), 'trip-number'), timeCell);
+  if (trip.notif && !trip.start && !trip.end) {
+    evidence.textContent = '—';
+    return [row];
+  }
+  const detail = el('tr', undefined, 'trip-detail-row');
+  detail.id = 'trip-detail-' + trip.id;
+  detail.hidden = !openTripDetails.has(trip.id);
+  const cell = el('td');
+  cell.colSpan = tripColumns.length;
+  if (!detail.hidden) cell.append(tripDetails(trip));
+  detail.append(cell);
+  const label = trip.notif ? 'Lihat bukti' : 'Lihat detail';
+  const control = button(detail.hidden ? label : 'Tutup detail', () => {
+    detail.hidden = !detail.hidden;
+    if (detail.hidden) {
+      openTripDetails.delete(trip.id);
+      cell.replaceChildren();
     } else {
-      context.append(el('p', time(item.expiresAt) || '—'));
-      if (item.note) context.append(el('small', item.note, 'muted'));
+      openTripDetails.add(trip.id);
+      cell.append(tripDetails(trip));
     }
-    const action = row.insertCell();
-    if (isRequest || (online && isCurrentAssignment(item))) {
-      const detailRow = body.insertRow();
-      detailRow.className = 'assignment-action-row';
-      detailRow.id = 'assignment-' + item.id;
-      detailRow.hidden = true;
-      const detailCell = detailRow.insertCell();
-      detailCell.colSpan = 5;
-      const caption = isRequest ? 'Tinjau pengajuan' : 'Batalkan penugasan';
-      const disclosure = button(caption, () => {
-        detailRow.hidden = !detailRow.hidden;
-        disclosure.setAttribute('aria-expanded', String(!detailRow.hidden));
-      }, 'secondary');
-      disclosure.setAttribute('aria-expanded', 'false');
-      disclosure.setAttribute('aria-controls', detailRow.id);
-      disclosure.setAttribute('aria-label', caption + ' · ' + driver + ' · ' + plate);
-      action.append(disclosure);
-      const actionForm = isRequest ? form('Simpan keputusan',
-        input => mutate('decideAssignment', { ...input, id: item.id, hours: Number(input.hours) }, 'Keputusan disimpan.'),
-        field('Keputusan', 'decision', { choices: [['APPROVED', 'Setujui'], ['REJECTED', 'Tolak']] }),
-        duration(), field('Catatan', 'note', { required: false, max: 200 })) : cancelAssignmentForm(item);
-      detailCell.append(actionForm);
-    } else action.textContent = '—';
-  }
+    control.textContent = detail.hidden ? label : 'Tutup detail';
+    control.setAttribute('aria-expanded', String(!detail.hidden));
+  }, 'secondary trip-detail-toggle');
+  control.setAttribute('aria-expanded', String(!detail.hidden));
+  control.setAttribute('aria-controls', detail.id);
+  evidence.append(control);
+  return [row, detail];
+}
 
-  const region = el('div', undefined, 'table-region');
-  region.setAttribute('role', 'region');
-  region.setAttribute('aria-label', title);
+function reviewPanel(items) {
+  const heading = el('div', undefined, 'review-heading');
+  const title = el('div', undefined, 'review-title');
+  title.append(sectionTitle('Dashboard trip', 'inspect'));
+  const search = el('input');
+  search.type = 'search';
+  search.value = reviewQuery;
+  search.placeholder = 'Nomor notifikasi, driver, atau plat';
+  search.setAttribute('aria-label', 'Cari trip');
+  const filters = el('div', undefined, 'review-filters');
+  filters.setAttribute('role', 'group');
+  filters.setAttribute('aria-label', 'Filter status perjalanan terbaru');
+  const region = el('div', undefined, 'table-region trip-table-region');
   region.tabIndex = 0;
+  region.setAttribute('role', 'region');
+  region.setAttribute('aria-label', 'Tabel dashboard trip');
+  const table = el('table', undefined, 'trip-table');
+  const head = table.createTHead().insertRow();
+  for (const label of tripColumns) {
+    const column = el('th', label);
+    column.scope = 'col';
+    head.append(column);
+  }
+  const list = table.createTBody();
   region.append(table);
-  panel.append(el('p', 'Geser tabel untuk melihat kolom dan aksi lainnya.', 'table-hint muted'), region);
+  const hint = el('p', 'Geser tabel untuk melihat kolom lain.', 'table-hint muted');
+  const empty = el('p', undefined, 'review-empty muted');
+  empty.setAttribute('role', 'status');
+  const priority = { ACTIVE: 0, WAITING: 1, REVIEW: 2, VERIFIED: 3, CANCELLED: 4 };
+  const sorted = [...items].sort((a, b) => (priority[a.status] ?? 4) - (priority[b.status] ?? 4));
+  const controls = [['all', 'Semua'], ['WAITING', 'Menunggu berangkat'], ['ACTIVE', 'Dalam perjalanan'],
+    ['REVIEW', 'Selesai · Perlu ditinjau'], ['VERIFIED', 'Selesai · Tervalidasi']];
+  const update = () => {
+    for (const control of filters.children) {
+      control.setAttribute('aria-pressed', String(reviewFilter === control.dataset.status));
+    }
+    const query = search.value.trim().toLocaleLowerCase();
+    const matching = sorted.filter(trip => (reviewFilter === 'all' || reviewFilter === trip.status) &&
+      [trip.notif, trip.driverName, trip.plate].some(value => value?.toLocaleLowerCase().includes(query)));
+    hint.hidden = region.hidden = !matching.length;
+    empty.hidden = Boolean(matching.length);
+    empty.textContent = sorted.length ? 'Tidak ada trip yang cocok.' : 'Belum ada trip.';
+    list.replaceChildren(...matching.flatMap(tripRows));
+  };
+  for (const [status, label] of controls) {
+    const control = el('button', label, 'review-filter');
+    control.type = 'button';
+    control.dataset.status = status;
+    control.addEventListener('click', () => {
+      reviewFilter = status;
+      update();
+    });
+    filters.append(control);
+  }
+  update();
+  search.addEventListener('input', () => {
+    reviewQuery = search.value;
+    update();
+  });
+  heading.append(title, search, filters);
+  const panel = card(null, heading, hint, region, empty);
+  panel.classList.add('review-panel');
   return panel;
 }
 
 function adminScreen() {
-  const duration = () => field('Masa berlaku (jam)', 'hours', { type: 'number', min: 1, max: 168, value: 12 });
-  const assignment = card('Tugaskan kendaraan', form('Simpan penugasan',
-    input => mutate('assignVehicle', { ...input, id: crypto.randomUUID(), hours: Number(input.hours) }, 'Penugasan disimpan.'),
-    field('Pengemudi', 'driverId', { choices: data.drivers.map(d => [d.id, d.name]) }),
-    field('Nomor polisi', 'vehicleId', { choices: vehicleChoices() }), duration()));
-  assignment.classList.add('assignment-create');
-  const requests = adminAssignmentsTable(data.requests, true, duration);
-  const assignments = adminAssignmentsTable(data.adminAssignments || [], false, duration);
-  const trips = card('Tinjau perjalanan');
-  if (!data.aiAvailable) trips.append(el('p', 'Pembacaan foto belum diaktifkan. Tinjauan manual tersedia.', 'muted'));
-  const priority = { REVIEW: 0, ACTIVE: 1, VERIFIED: 2 };
-  const sorted = [...data.adminTrips].sort((a, b) => priority[a.status] - priority[b.status]);
-  if (!sorted.length) trips.append(el('p', 'Belum ada foto perjalanan.', 'muted'));
-  for (const trip of sorted) trips.append(tripCard(trip, true));
-  return [assignment, requests, assignments, trips];
+  return [reviewPanel(data.adminTrips)];
 }
 
 function openCapture(input) {
@@ -685,7 +978,7 @@ $('capture-form').addEventListener('submit', async event => {
   $('camera').disabled = true;
   try {
     const pngs = await preparePhoto(photo, selection);
-    await saveUpload({ ...request, ...pngs, at: photo.at });
+    await saveUpload({ ...request, ...pngs, at: photo.at, awaitingReport: request.stage === 'end' && !request.pool });
   } catch (error) {
     $('capture-error').textContent = error.message || 'Foto belum tersimpan. Periksa penyimpanan perangkat.';
     $('capture-error').hidden = false;
@@ -702,8 +995,14 @@ $('capture-form').addEventListener('submit', async event => {
     if (generation !== authGeneration) return;
     uploads = remaining;
     render();
-    if (online) await refresh();
-    if (uploads.length) notice('Foto disimpan di perangkat dan menunggu pengiriman.');
+    if (request.stage === 'end' && !request.pool) {
+      notice('Foto akhir tersimpan di perangkat. Kirim laporan untuk meneruskan ke admin.');
+    } else {
+      if (online) await refresh();
+      if (uploads.some(item => item.uploadId === request.uploadId)) {
+        notice('Foto disimpan di perangkat dan menunggu pengiriman.');
+      }
+    }
   } catch {
     notice('Foto tersimpan di perangkat. Gunakan Segarkan untuk mencoba pengiriman.', true);
   }
@@ -734,7 +1033,7 @@ window.addEventListener('offline', () => {
   refresh();
 });
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && data && !dialog.open && !screen.contains(document.activeElement)) refresh();
+  if (!document.hidden && data && !dialog.open && !proofDialog.open && !screen.contains(document.activeElement)) refresh();
 });
 window.addEventListener('beforeinstallprompt', event => {
   event.preventDefault();
@@ -763,6 +1062,10 @@ function updateAuth(event, next) {
     uploads = [];
     online = false;
     mode = 'driver';
+    reviewFilter = 'all';
+    reviewQuery = '';
+    openTripDetails.clear();
+    if (proofDialog.open) proofDialog.close();
     if (dialog.open && !savingPhoto) dialog.close();
     if (next) screen.replaceChildren(card(null, el('p', 'Memeriksa akses Odometer…')));
     else renderLogin('');
