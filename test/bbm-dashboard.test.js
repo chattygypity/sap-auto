@@ -4,7 +4,7 @@ import { setTimeout } from "node:timers/promises";
 import { JSDOM } from "jsdom";
 import { build } from "vite";
 
-test("operasi BBM tetap di IW29 dan halaman laporan mencocokkan filter CSV", async () => {
+test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", async () => {
   const auth = "\0test-supabase";
   const bundled = await build({
     configFile: false,
@@ -74,7 +74,22 @@ test("operasi BBM tetap di IW29 dan halaman laporan mencocokkan filter CSV", asy
     window.fetch = async (path, options) => {
       const request = new URL(path, window.location.href);
       const query = request.searchParams;
+      if (request.pathname === "/api/admin-data") {
+        assert.equal(options.headers.Authorization, "Bearer session-test");
+        if (!query.has("kind")) return Response.json({ allowed: role === "data-admin" });
+        assert.equal(role, "data-admin");
+        const target = query.get("kind") === "trips"
+          ? { id: trip.id, label: trip.driver, day: "2026-12-06", status: "VERIFIED", plate: trip.plate }
+          : { id: poolDriver, label: "IW29-uji.xlsx", day: "2026-12-06" };
+        if (!query.has("id")) return Response.json({ rows: [target], more: false });
+        assert.equal(query.get("id"), target.id);
+        return Response.json({ target, counts: { versions: 2, notifications: 1, currentCandidates: 1, exportJobs: 1,
+          requests: 1, trips: 1, openTrips: 0, photos: 2, pendingPhotos: 0, tripEvents: 1, realizations: 1, sheetRows: 0 },
+          realizations: [transaction] });
+      }
+      if (request.pathname === "/api/odometer" && role === "data-admin") assert.fail("Admin Data diarahkan ke PWA");
       if (request.pathname === "/api/iw29") {
+        if (role === "data-admin") return Response.json({ error: "Akses IW29 diperlukan." }, { status: 403 });
         const access = { role, workflowAdmin: role === "reviewer", row, more: false };
         if (query.get("view") === "pipeline") {
           pipelineQueries.push(Object.fromEntries(query));
@@ -129,7 +144,7 @@ test("operasi BBM tetap di IW29 dan halaman laporan mencocokkan filter CSV", asy
     }
     try {
       window.eval(code);
-      await until(() => button("Laporan BBM"));
+      await until(() => button(role === "data-admin" ? "Administrasi" : "Laporan BBM"));
       await run(window, button, until, { requests, pipelineQueries, posts, downloads, drift: () => { staleCsv = true; } });
     } finally { window.close(); }
   }
@@ -257,6 +272,7 @@ test("operasi BBM tetap di IW29 dan halaman laporan mencocokkan filter CSV", asy
   });
 
   await render("operator", async (window, button, until) => {
+    assert.equal(button("Administrasi"), undefined);
     assert.equal(button("Dashboard").getAttribute("aria-current"), "page");
     button("IW29").click();
     await until(() => button("Input penyaluran manual"));
@@ -281,4 +297,25 @@ test("operasi BBM tetap di IW29 dan halaman laporan mencocokkan filter CSV", asy
     assert.match(window.document.querySelector("#operation-title").textContent, /00000042/);
     assert.equal(button("IW29").getAttribute("aria-current"), "page");
   }, "?aksi=proses&notif=00000042");
+
+  await render("data-admin", async (window, button, until) => {
+    assert.equal(button("Laporan BBM"), undefined);
+    assert.equal(button("Administrasi").getAttribute("aria-current"), "page");
+    await until(() => button("Lihat dampak"));
+    button("Lihat dampak").click();
+    await until(() => window.document.querySelector(".admin-impact-target")?.textContent.includes("IW29-uji.xlsx"));
+    assert.match(window.document.querySelector(".admin-data-panel").textContent, /Periksa data terkait/);
+    assert.match(window.document.querySelector(".admin-data-panel table").textContent, /00000042/);
+    assert.equal(window.document.activeElement.textContent, "Lihat dampak");
+    button("Kembali ke daftar").click();
+    await until(() => window.document.querySelector(".admin-data-filters"));
+    const form = window.document.querySelector(".admin-data-filters");
+    form.elements.kind.value = "trips";
+    form.elements.from.value = "2026-12-06";
+    button("Tampilkan").click();
+    await until(() => window.document.querySelector(".admin-data-panel table")?.textContent.includes(trip.driver));
+    button("Lihat dampak").click();
+    await until(() => window.document.querySelector(".admin-impact-target")?.textContent.includes(trip.plate));
+    assert.equal(window.document.querySelector(".admin-impact-target code").textContent, trip.id);
+  });
 });

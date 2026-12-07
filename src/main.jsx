@@ -5,6 +5,7 @@ import DashboardPage from "./Dashboard.jsx";
 import ExportPage from "./ExportPage.jsx";
 import Bbm from "./Bbm.jsx";
 import Iw29 from "./Iw29.jsx";
+import AdminData, { requestAdminData } from "./AdminData.jsx";
 import { FioriIcon, MessageStrip } from "./FioriUI.jsx";
 import "./style.css";
 
@@ -39,7 +40,7 @@ function Login() {
       <BrandMark />
       <div>
         <h1 id="login-title">Masuk ke SAP-AUTO</h1>
-        <p>Gunakan akun yang telah diberi akses IW29.</p>
+        <p>Gunakan akun yang telah diberi akses SAP-AUTO.</p>
       </div>
     </div>
     {error && <MessageStrip tone="negative" role="alert" className="login-alert">{error}</MessageStrip>}
@@ -58,10 +59,10 @@ function Login() {
   </section>;
 }
 
-const moduleLabels = { dashboard: "Dashboard", iw29: "IW29", export: "Ekspor SAP", bbm: "Laporan BBM" };
+const moduleLabels = { dashboard: "Dashboard", iw29: "IW29", export: "Ekspor SAP", bbm: "Laporan BBM", admin: "Administrasi" };
 const roleNames = { reviewer: "Reviewer", operator: "Operator" };
 
-function UserMenu({ session, role, workflowAdmin }) {
+function UserMenu({ session, role, workflowAdmin, dataAdmin }) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef(null);
   const email = session.user.email ?? "";
@@ -100,6 +101,7 @@ function UserMenu({ session, role, workflowAdmin }) {
       <div className="account-popover-info">
         <strong className="account-popover-email">{email}</strong>
         {roleLabel && <span className="account-role-pill">{roleLabel}</span>}
+        {dataAdmin && <span className="account-role-pill">Admin Data</span>}
       </div>
       <div className="account-popover-divider" />
       <button
@@ -115,7 +117,7 @@ function UserMenu({ session, role, workflowAdmin }) {
   </div>;
 }
 
-function AppHeader({ session, role, workflowAdmin, section, onNavigate }) {
+function AppHeader({ session, role, workflowAdmin, dataAdmin, section, onNavigate }) {
   return <header className="app-header" data-section={section}>
     <div className="top">
       <div className="brand">
@@ -123,8 +125,8 @@ function AppHeader({ session, role, workflowAdmin, section, onNavigate }) {
         <span className="brand-name">SAP-AUTO</span>
       </div>
       {session && <nav className="app-nav" aria-label="Navigasi utama">
-        {role && Object.entries(moduleLabels)
-          .filter(([key]) => key !== "export" || role === "reviewer")
+        {Object.entries(moduleLabels)
+          .filter(([key]) => key === "admin" ? dataAdmin : role && (key !== "export" || role === "reviewer"))
           .map(([key, label]) =>
             <button type="button" key={key} aria-current={section === key ? "page" : undefined}
               onClick={() => onNavigate(key)}><span>{label}</span></button>)}
@@ -134,7 +136,7 @@ function AppHeader({ session, role, workflowAdmin, section, onNavigate }) {
           <FioriIcon name="external" size={15} />
           <span>PWA Odometer</span>
         </a>
-        <UserMenu session={session} role={role} workflowAdmin={workflowAdmin} />
+        <UserMenu session={session} role={role} workflowAdmin={workflowAdmin} dataAdmin={dataAdmin} />
       </div>}
     </div>
   </header>;
@@ -145,11 +147,23 @@ function Dashboard({ session }) {
   const [section, setSection] = useState(hasNotifLink ? "iw29" : "dashboard");
   const [revision, setRevision] = useState(0);
   const [accessInfo, setAccessInfo] = useState({ role: "", workflowAdmin: false });
+  const [dataAdmin, setDataAdmin] = useState(null);
   const [bbmContext, setBbmContext] = useState(null);
   const main = useRef(null);
   const moveFocus = useRef(false);
   const { role, workflowAdmin } = accessInfo;
-  const activeSection = section === "export" && role !== "reviewer" ? "dashboard" : section;
+  let activeSection = section;
+  if ((section === "export" && role !== "reviewer") || (section === "admin" && !dataAdmin)) activeSection = "dashboard";
+  if (dataAdmin && !role) activeSection = "admin";
+
+  useEffect(() => {
+    const controller = new AbortController();
+    requestAdminData(session.access_token, null, controller.signal).then(
+      access => { if (!controller.signal.aborted) setDataAdmin(access.allowed === true); },
+      () => { if (!controller.signal.aborted) setDataAdmin(false); }
+    );
+    return () => controller.abort();
+  }, [session.access_token]);
 
   useEffect(() => {
     document.title = moduleLabels[activeSection] + " · SAP-AUTO";
@@ -179,13 +193,16 @@ function Dashboard({ session }) {
 
   const refreshIw29 = useCallback(() => setRevision((old) => old + 1), []);
   return <>
-    <AppHeader session={session} role={role} workflowAdmin={workflowAdmin} section={activeSection} onNavigate={navigate} />
+    <AppHeader session={session} role={role} workflowAdmin={workflowAdmin} dataAdmin={dataAdmin}
+      section={activeSection} onNavigate={navigate} />
     <main ref={main} tabIndex={-1} className="app-main">
       {activeSection === "dashboard" && <DashboardPage session={session} ready={Boolean(role)} onOpenBbm={openBbm} />}
-      <Iw29 session={session} revision={revision} onRole={handleRole} hidden={activeSection !== "iw29"} />
+      <Iw29 session={session} revision={revision} onRole={handleRole} hidden={activeSection !== "iw29"}
+        allowOdoRedirect={dataAdmin === false} />
       {role === "reviewer" && <ExportPage hidden={activeSection !== "export"} session={session}
         supabase={supabase} onImport={refreshIw29} />}
       {activeSection === "bbm" && <Bbm session={session} initialContext={bbmContext} />}
+      {activeSection === "admin" && <AdminData session={session} />}
     </main>
   </>;
 }

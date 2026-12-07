@@ -188,7 +188,7 @@ function NotificationDetail({ row, session, revision, onClose, onRealize, onComp
   </section>;
 }
 
-export default function Iw29({ session, revision, onRole, hidden }) {
+export default function Iw29({ session, revision, onRole, hidden, allowOdoRedirect = true }) {
   const link = new URLSearchParams(location.search);
   const linkedNotif = link.get("notif") ?? "";
   const initialNotif = /^\d{6,20}$/.test(linkedNotif) ? linkedNotif : "";
@@ -217,7 +217,7 @@ export default function Iw29({ session, revision, onRole, hidden }) {
   const returnedRole = result.data?.role ?? access?.role;
   const returnedAdmin = result.data?.workflowAdmin ?? access?.workflowAdmin;
   useEffect(() => {
-    if (result.status !== 403 || returnedRole) return;
+    if (!allowOdoRedirect || result.status !== 403 || returnedRole) return;
     let active = true;
     setRedirectingOdo(true);
     fetch("/api/odometer", {
@@ -236,7 +236,7 @@ export default function Iw29({ session, revision, onRole, hidden }) {
       if (active) setRedirectingOdo(false);
     });
     return () => { active = false; };
-  }, [result.status, returnedRole, session.access_token]);
+  }, [allowOdoRedirect, result.status, returnedRole, session.access_token]);
   useEffect(() => {
     if (result.data?.role) {
       const { role, workflowAdmin } = result.data;

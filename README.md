@@ -30,6 +30,20 @@ Di **IW29 → Kandidat SAP**, Admin Sarana BBM membuka **Pipeline** untuk memant
 
 Ringkasan, tren GM, perbandingan unit kerja dan unduhan CSV tersedia per bulan serta filter. Lihat docs/PANDUAN-BBM-SUPABASE.md di paket sumber Windows untuk prosedur salinan dan rekonsiliasi.
 
+## Administrasi data
+
+Terapkan migrasi `20261207140000_admin_data_preview.sql` pada Supabase Preview. Pengelola database memberi akses kepada akun Supabase Auth yang ditunjuk untuk dataset yang sama dengan `IW29_SAP_SOURCE`:
+
+```sql
+insert into public.admin_data_members (source, user_id)
+values ('<nilai IW29_SAP_SOURCE>', '<UUID akun Supabase Auth>')
+on conflict do nothing;
+```
+
+Setelah masuk, buka **Administrasi**, pilih **Batch IW29** atau **Trip Odometer**, lalu tekan **Lihat dampak** pada salah satu baris. Filter batch memakai tanggal pilihan SAP. Filter trip memakai tanggal mulai WITA atau tanggal penugasan jika pengambilan awal belum berlangsung.
+
+Inventaris menggunakan akses baca-saja. Gunakan ID batch atau trip untuk mencocokkan data dengan catatan demo. Angka file foto berasal dari catatan unggah di Supabase. Periksa antrean yang masih ada di perangkat melalui PWA.
+
 ## PWA Odometer
 
 Buka **Odometer** atau halaman `/odometer/` pada deployment SAP-AUTO. Aplikasi HTTPS dapat dipasang dari menu browser ponsel. Driver yang sudah pernah masuk dan membuka penugasan dapat mengambil foto awal dan akhir saat offline. Foto menunggu di IndexedDB dan dikirim dalam urutan pengambilan saat aplikasi kembali terhubung dengan akun yang sama. Data situs yang dihapus dari browser ikut menghapus antrean lokal.
