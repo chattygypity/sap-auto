@@ -32,7 +32,7 @@ Ringkasan, tren GM, perbandingan unit kerja dan unduhan CSV tersedia per bulan s
 
 ## Administrasi data
 
-Terapkan migrasi `20261207140000_admin_data_preview.sql` pada Supabase Preview. Pengelola database memberi akses kepada akun Supabase Auth yang ditunjuk untuk dataset yang sama dengan `IW29_SAP_SOURCE`:
+Terapkan migrasi `20261207153612_admin_data_preview.sql` pada Supabase Preview. Pengelola database memberi akses kepada akun Supabase Auth yang ditunjuk untuk dataset yang sama dengan `IW29_SAP_SOURCE`:
 
 ```sql
 insert into public.admin_data_members (source, user_id)
