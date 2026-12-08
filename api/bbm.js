@@ -128,9 +128,9 @@ export async function getReport(req, res, db, source, role, userId, workflowAdmi
       .select("catalog,captured_at,report_month").eq("id", current.sync_id).single());
     const costCenter = (search.get("costCenter") ?? "").trim().replace(/\.0+$/, "").replace(/^0+(?=\d)/, "");
     const unit = /^\d+$/.test(costCenter) && checked(await db.from("iw29_cost_centers")
-      .select("unit").eq("cost_center", costCenter).maybeSingle());
+      .select("unit,dept").eq("cost_center", costCenter).maybeSingle());
     const costCenterUnit = unit?.unit ?? null;
-    return res.status(200).json({ ...snapshot, costCenterUnit, today: DAY_WITA.format(new Date()), role });
+    return res.status(200).json({ ...snapshot, costCenterUnit, costCenterDept: unit?.dept ?? null, today: DAY_WITA.format(new Date()), role });
   }
   if (view !== "report") throw new HttpError(400, "Tampilan BBM tidak dikenal.");
   const lane = search.get("lane") ?? "sheets";

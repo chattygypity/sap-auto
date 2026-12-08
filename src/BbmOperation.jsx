@@ -78,9 +78,14 @@ function RealizationForm({ session, metadata, candidate, requestType, onDone, on
   const sap = candidate?.data;
   const lockSap = candidate?.status === "SIAP";
   const normalizeUnit = (value) => value?.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
-  const match = metadata.costCenterUnit ? [...new Set(cat.units
-    .filter(({ unit }) => normalizeUnit(unit) === normalizeUnit(metadata.costCenterUnit))
-    .map(({ unit }) => unit))] : [];
+  const mappedUnit = metadata.costCenterUnit;
+  const catalogMatches = mappedUnit
+    ? cat.units.filter(({ unit }) => normalizeUnit(unit) === normalizeUnit(mappedUnit))
+    : [];
+  const catalogUnit = catalogMatches.length === 1 ? catalogMatches[0] : null;
+  const masterUnit = mappedUnit && metadata.costCenterDept && catalogMatches.length === 0
+    ? { unit: mappedUnit, dept: metadata.costCenterDept } : null;
+  const unitOptions = masterUnit ? [...cat.units, masterUnit] : cat.units;
   const [vehicleKey, setVehicleKey] = useState("");
   const vehicleType = cat.vehicles.find(({ key }) => key === vehicleKey)?.type;
   const sapOrder = /^[0-9]{5,20}$/.test(sap?.order ?? "") ? sap.order : "";
@@ -213,8 +218,8 @@ function RealizationForm({ session, metadata, candidate, requestType, onDone, on
         <label>Nomor order<input name="order" pattern="[0-9]{5,20}" inputMode="numeric" defaultValue={sapOrder} readOnly={Boolean(sapOrder)} required={!candidate} /></label>
         {candidate && <label>Status SAP<input name="sapStatus" maxLength={50} defaultValue={sap?.systemStatus} readOnly /></label>}
         <label>Nama pemohon<input name="requester" maxLength={160} defaultValue={sapRequester} readOnly={Boolean(sapRequester)} required /></label>
-        <Pick title="Unit kerja" name="unit" required initial={match.length === 1 ? match[0] : ""}
-          values={cat.units.map((row) => ({ key: row.unit, label: row.unit + " · " + row.dept }))} />
+        <Pick title="Unit kerja" name="unit" required initial={catalogUnit?.unit ?? masterUnit?.unit}
+          values={unitOptions.map((row) => ({ key: row.unit, label: row.unit + " · " + row.dept }))} />
       </fieldset>
       <fieldset className="bbm-fields" disabled={busy || lookup.busy}>
         <legend>Penyaluran dan kendaraan</legend>
@@ -555,6 +560,11 @@ function CandidateWorkflow({ session, initialCandidate, completionOnly, busy, on
         <dt>Jenis permintaan SAP</dt>
         <dd>{requestType === "POOL" ? "Kendaraan pool" : "BBM saja"}</dd>
       </div>}
+      {requestType === "POOL" && <>
+        <div><dt>Nomor order</dt><dd>{candidate.data.order || "—"}</dd></div>
+        <div><dt>Nama pemohon</dt><dd>{candidate.data.reportedBy || "—"}</dd></div>
+        <div><dt>Unit kerja</dt><dd>{state.costCenterUnit || "—"}</dd></div>
+      </>}
       <div>
         <dt>Penyaluran BBM</dt>
         <dd><ObjectStatus tone={fuelBadge.tone} subtle>{fuelBadge.label}</ObjectStatus></dd>

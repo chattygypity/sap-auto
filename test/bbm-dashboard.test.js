@@ -180,7 +180,10 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
         return Response.json({ id: transaction.id, status: "DISETUJUI", revision: 2 });
       }
       if (query.get("view") === "master") {
-        return Response.json({ ...master, costCenterUnit: query.get("costCenter") === row.data.costCenter ? "  SARANA  " : null });
+        const mapped = query.get("costCenter") === row.data.costCenter;
+        return Response.json({ ...master,
+          costCenterUnit: mapped ? (bbmOnly ? "Unit SAP Uji" : "  SARANA  ") : null,
+          costCenterDept: mapped && bbmOnly ? "Departemen SAP Uji" : null });
       }
       if (query.get("view") === "request") return Response.json(workflow);
       requests.push(Object.fromEntries(query));
@@ -339,6 +342,7 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
     await until(() => button("Simpan penyaluran"));
     const form = window.document.querySelector("dialog[open] .bbm-form");
     const fields = form.elements;
+    assert.equal(fields.unit.value, "Unit SAP Uji");
     assert.equal(fields.vehicle.required, false);
     assert.equal(fields.vehicle.value, "");
     assert.equal(fields.driver, undefined);
@@ -354,6 +358,7 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
     assert.equal(logs.posts.length, 1);
     assert.equal(logs.posts[0].action, "approve");
     assert.equal(logs.posts[0].vehicle, "");
+    assert.equal(logs.posts[0].unit, "Unit SAP Uji");
   }, "", false, true);
 
   await render("operator", async (window, button, until) => {

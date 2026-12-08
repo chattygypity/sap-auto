@@ -39,7 +39,9 @@ test("salinan lengkap, laporan historis, penyaluran pilot, dan pelengkapan SAP",
     const published = (await db.query("select public.bbm_publish_sheet_snapshot($1) result",[sync])).rows[0].result;
     assert.equal(published.rows, 3);
     await db.query("insert into public.iw29_imports(id,source,sha256,file_name,object_path,selected_on,exported_at) values($1,$2,$3,'fixture','fixture','2026-11-03','2026-11-03T12:00:00Z')",[id(12),source,"e".repeat(64)]);
-    const sap = { day:"2026-11-03", order:"", fuel:"Solar", liters:3, systemStatus:"NOPR ORAS", userStatus:"NOAP" };
+    await db.query("insert into public.iw29_cost_centers(cost_center,unit,dept) values ('4104100000','Unit SAP Uji','Departemen SAP Uji')");
+    const sap = { day:"2026-11-03", order:"", fuel:"Solar", liters:3, systemStatus:"NOPR ORAS", userStatus:"NOAP",
+      costCenter:"0004104100000.0" };
     await db.query("insert into public.iw29_snapshots values($1,$2,$3,'2026-11-03T12:00:00Z',2,'00000042',true,'TINJAU',true,'', $4)",
       [source,"a".repeat(32),id(12),JSON.stringify(sap)]);
     await db.exec("set role service_role");
@@ -65,8 +67,9 @@ test("salinan lengkap, laporan historis, penyaluran pilot, dan pelengkapan SAP",
     await assert.rejects(post(operator,"manual",{...record,requestId:id(7)}),/Supabase/);
     await assert.rejects(post(operator,"approve",{...record,requestId:id(8),delivered:true}),/Peran/);
     await assert.rejects(post(reviewer,"approve",{...record,requestId:id(8),snapshot:"b".repeat(32),delivered:true}),/Kandidat/);
-    const inputs = {...record,requestId:id(8),snapshot:"a".repeat(32),order:"",liters:3,sapStatus:"NOAP"};
+    const inputs = {...record,requestId:id(8),snapshot:"a".repeat(32),order:"",liters:3,sapStatus:"NOAP",unit:"Unit SAP Uji"};
     await assert.rejects(post(reviewer,"approve",inputs), /disalurkan/);
+    await assert.rejects(post(reviewer,"approve",{...inputs,delivered:true,unit:"Unit Tidak Terdaftar"}), /Pilih unit/);
     const pending = await post(reviewer,"approve",{...inputs,delivered:true});
     assert.equal(pending.status,"SAP_MENYUSUL");
     const completion = { id: pending.id, revision: 1, order: "0000042",
@@ -74,8 +77,8 @@ test("salinan lengkap, laporan historis, penyaluran pilot, dan pelengkapan SAP",
     const completed = await post(reviewer,"complete",completion);
     assert.deepEqual(completed,{id:pending.id,revision:2,status:"DISETUJUI"});
     assert.equal((await post(reviewer,"complete",completion)).already,true);
-    const storedStatuses = await db.query("select sap_status,sap_user_status from public.bbm_realizations where id=$1", [pending.id]);
-    assert.deepEqual(storedStatuses.rows, [{ sap_status: "NOPR ORAS", sap_user_status: "APPR" }]);
+    const storedStatuses = await db.query("select sap_status,sap_user_status,unit,dept from public.bbm_realizations where id=$1", [pending.id]);
+    assert.deepEqual(storedStatuses.rows, [{ sap_status: "NOPR ORAS", sap_user_status: "APPR", unit: "Unit SAP Uji", dept: "Departemen SAP Uji" }]);
     const pilot = await report("pilot");
     assert.deepEqual(pilot.summary,{count:2,liters:4.5,cost:55553});
     assert.deepEqual((await report("sheets")).summary,old.summary);
