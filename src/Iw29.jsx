@@ -12,7 +12,7 @@ const sapDate = (date) => date ? date.split("-").reverse().join("/") : "—";
 const liters = (value) => value == null ? "—" : decimal.format(value) + " L";
 
 const labels = {
-  ALL: "Semua notifikasi", BBM: "Semua kandidat BBM", SIAP: "Siap", TINJAU: "Tinjau", OTHER: "Tanpa indikasi BBM"
+  ALL: "Semua notifikasi", BBM: "Semua kandidat BBM", SIAP: "Siap", SELESAI: "Selesai", TINJAU: "Tinjau", OTHER: "Tanpa indikasi BBM"
 };
 
 function useRows(session, query, revision, retain = false) {
@@ -36,9 +36,14 @@ function useRows(session, query, revision, retain = false) {
 }
 
 function CandidateStatus({ row }) {
-  const status = row.indication ? row.status : "OTHER";
-  const tone = status === "SIAP" ? "positive" : status === "TINJAU" ? "critical" : "neutral";
-  return <ObjectStatus tone={tone}>{labels[status] ?? status}</ObjectStatus>;
+  const status = row.sap_completed ? "SELESAI" : row.sap_review ? "TINJAU" : row.indication ? row.status : "OTHER";
+  const tone = ["SIAP", "SELESAI"].includes(status) ? "positive" : status === "TINJAU" ? "critical" : "neutral";
+  return <><ObjectStatus tone={tone}>{labels[status] ?? status}</ObjectStatus>
+    {row.sap_completed && row.sap_review && <small>Tinjau data SAP</small>}</>;
+}
+
+function canProcess(row) {
+  return row.valid_notif && (!row.sap_completed || row.request_type !== "BBM_ONLY" || Boolean(row.sap_review));
 }
 
 function LoadState({ result, loading }) {
@@ -106,7 +111,7 @@ function CandidatesTable({ rows, selected, openDetail, onRealize }) {
           <td><CandidateStatus row={row} />{row.data.systemStatus && <small>{row.data.systemStatus}</small>}</td>
           <td className="detail-column description-cell"><span>{row.data.description || "—"}</span></td>
           <td className="detail-column date-cell">{wita.format(new Date(row.exported_at))}</td>
-          {onRealize && <td className="action-cell">{row.valid_notif &&
+          {onRealize && <td className="action-cell">{canProcess(row) &&
             <button className="secondary compact-action realize-action" type="button"
               aria-label={"Proses notifikasi " + row.notif}
               onClick={(event) => onRealize(row, event.currentTarget)}>Proses notifikasi</button>}</td>}
@@ -165,10 +170,10 @@ function NotificationDetail({ row, session, revision, onClose, onRealize, onComp
         <h2 ref={heading} tabIndex={-1} id="notification-title">{row.notif ? "Notifikasi " + row.notif : "Detail kandidat"}</h2>
         <CandidateStatus row={row} />
       </div>
-      {(onRealize || onComplete) && row.valid_notif && <div className="detail-actions">
+      {(onRealize || onComplete) && canProcess(row) && <div className="detail-actions">
         {onRealize && <button type="button" className="primary detail-action"
           onClick={(event) => onRealize(row, event.currentTarget)}>Proses notifikasi</button>}
-        {onComplete && <button type="button" className="secondary detail-action"
+        {onComplete && !row.sap_completed && <button type="button" className="secondary detail-action"
           onClick={(event) => onComplete(row, event.currentTarget)}>Lengkapi SAP</button>}
       </div>}
     </div>
@@ -361,7 +366,7 @@ export default function Iw29({ session, revision, onRole, hidden, allowOdoRedire
           {result.data && <Pagination page={page} setPage={changePage} more={result.data.more} label="Halaman laporan IW29" />}
         </section>
         {selected && <NotificationDetail key={selected.snapshot_key} row={selected} session={session} revision={revision}
-          onRealize={selected.fuel_status === "SHEETS" ? undefined : openRequest} onComplete={openCompletion}
+          onRealize={selected.fuel_status === "SHEETS" && selected.request_type !== "POOL" && !selected.sap_review ? undefined : openRequest} onComplete={openCompletion}
           onClose={() => { restoreFocus.current = true; setSelected(null); }} />}
       </div>
     </div>

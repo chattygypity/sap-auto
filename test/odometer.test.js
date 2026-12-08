@@ -267,16 +267,21 @@ test("penugasan, pemulihan unggah foto privat, tinjauan, dan tautan BBM terverif
     await sql.exec("reset role");
     await sql.query("insert into public.iw29_imports(id,source,sha256,file_name,object_path,selected_on,exported_at) " +
       "values($1,$2,$3,'fixture','fixture','2026-11-02',now())", [id(70), source, "e".repeat(64)]);
+    await sql.query("insert into public.iw29_cost_centers(cost_center,unit,dept) values ('42','Sarana','Operasi')");
     const notifications = ["00000112", "00000113", "00000114", "00000115", "00000116", "00000117"];
     for (const [index, notif] of notifications.entries()) {
       await sql.query("insert into public.iw29_snapshots values($1,$2,$3,now(),$4,$5,true,'TINJAU',false,'',$6)",
         [source, String(index + 1).repeat(32), id(70), index + 1, notif,
           JSON.stringify({ day: "2026-11-02", systemStatus: "NOPR ORAS", userStatus: "NOAP",
-            ...(index === 2 && { description: "PERM. BBM KENDARAAN", order: "0000113", reportedBy: "Pemohon SAP", userStatus: "APPR" }) })]);
+            ...(index !== 4 && { order: notif, reportedBy: "Pemohon SAP", costCenter: "42", fuel: "Solar", liters: 2 }),
+            ...(index <= 1 || index === 3 ? { description: "PERMINTAAN KENDARAAN DINAS" }
+              : index === 2 || index === 5 ? { description: "PERM. BBM KENDARAAN" } : {}) })]);
     }
     await sql.query("insert into public.bbm_sheet_rows values($1,3,'historical','2026-11-03',$2,'0000117'," +
       "'Sarana','Operasi','Dinas','Solar',1,10000,'DD 2','APPR','SAP')", [id(5), notifications[5]]);
     await sql.exec("set role service_role");
+    const synced = await rpc("bbm_record_iw29", { p_source: source, p_actor: admin, p_import: id(70), p_rows: [] });
+    assert.deepEqual(synced.data, { autoRecorded: 5, autoReview: 1 });
     async function pipeline(stage = "ALL", options = {}, actor = admin) {
       const reply = await rpc("iw29_pipeline", { p_source: source, p_actor: actor, p_status: "ALL",
         p_notif: "", p_stage: stage, p_offset: 0, p_limit: 30, ...options });
@@ -285,10 +290,10 @@ test("penugasan, pemulihan unggah foto privat, tinjauan, dan tautan BBM terverif
     }
     await assert.rejects(pipeline("ALL", {}, bbm), { code: "PT403" });
     const initialPipeline = await pipeline("ALL", { p_limit: 1 });
-    assert.deepEqual(initialPipeline.counts, { ALL: 6, NEW: 4, WAITING: 0, ACTIVE: 0, ACTION: 1, DONE: 1 });
+    assert.deepEqual(initialPipeline.counts, { ALL: 6, NEW: 0, WAITING: 0, ACTIVE: 0, ACTION: 4, DONE: 2 });
     assert.equal(initialPipeline.rows.length, 1);
     assert.equal(initialPipeline.more, true);
-    assert.equal((await pipeline("DONE")).rows[0].fuel_status, "SHEETS");
+    assert.equal((await pipeline("DONE", { p_notif: notifications[5] })).rows[0].fuel_status, "SHEETS");
     async function workflow(actor, args) {
       const reply = await rpc("bbm_process_request", { p_source: source, p_actor: actor, p_args: args });
       if (reply.error) throw reply.error;
@@ -313,12 +318,14 @@ test("penugasan, pemulihan unggah foto privat, tinjauan, dan tautan BBM terverif
 
     const fuel = { day: "2026-11-03", unit: "Sarana", requester: "Uji pool", category: "Dinas", fuel: "Solar",
       liters: 2, delivered: true, workflow: true, sapStatus: "NOAP" };
-    const poolFuel = await realize({ ...fuel, requestId: id(71), snapshot: assign.snapshot });
-    assert.equal(poolFuel.status, "SAP_MENYUSUL");
+    await assert.rejects(realize({ ...fuel, requestId: id(71), snapshot: assign.snapshot }), { code: "PT409" });
+    const [poolFuel] = (await sql.query("select id,status from public.bbm_realizations where source=$1 and notif=$2",
+      [source, notifications[0]])).rows;
+    assert.equal(poolFuel.status, "TERCATAT");
     const waitingPipeline = await pipeline("WAITING", { p_status: "BBM" });
     assert.equal(waitingPipeline.counts.WAITING, 1);
-    assert.equal(waitingPipeline.counts.ACTION, 2);
-    assert.equal(waitingPipeline.rows[0].next_action, "COMPLETE_SAP");
+    assert.equal(waitingPipeline.counts.ACTION, 3);
+    assert.equal(waitingPipeline.rows[0].next_action, null);
     assert.equal(waitingPipeline.rows[0].driver, "Driver Uji");
     const captureAt = new Date(Date.parse(pool.assignedAt) + 2_000).toISOString();
     await assert.rejects(request(driver, "capture", { tripId: pool.id, stage: "end", uploadId: id(74),
@@ -356,16 +363,18 @@ test("penugasan, pemulihan unggah foto privat, tinjauan, dan tautan BBM terverif
     assert.equal(driverEnd.status, "REVIEW");
 
     const onlyFuel = "3".repeat(32);
-    const automatic = (await pipeline("ACTION", { p_notif: notifications[2] })).rows[0];
-    assert.deepEqual([automatic.request_type, automatic.next_action], ["BBM_ONLY", "RECORD_FUEL"]);
+    const automatic = (await pipeline("DONE", { p_notif: notifications[2] })).rows[0];
+    assert.deepEqual([automatic.request_type, automatic.next_action], ["BBM_ONLY", null]);
     const autoState = await rpc("bbm_request_state", { p_source: source, p_actor: admin, p_notif: notifications[2] });
     assert.deepEqual([autoState.data.requestType, autoState.data.suggestedRequestType], [null, "BBM_ONLY"]);
-    const fuelReceipt = await realize({ ...fuel, requestId: id(77), snapshot: onlyFuel });
-    assert.equal(fuelReceipt.status, "DISETUJUI");
+    await assert.rejects(realize({ ...fuel, requestId: id(77), snapshot: onlyFuel }), { code: "PT409" });
+    const [fuelReceipt] = (await sql.query("select id,status from public.bbm_realizations where source=$1 and notif=$2",
+      [source, notifications[2]])).rows;
+    assert.equal(fuelReceipt.status, "TERCATAT");
     const [fuelOnlyRow] = (await sql.query("select driver,plate,odo_start,odo_end,sap_order,sap_status,sap_user_status,requester " +
       "from public.bbm_realizations where id=$1", [fuelReceipt.id])).rows;
-    assert.deepEqual(fuelOnlyRow, { driver: null, plate: null, odo_start: null, odo_end: null, sap_order: "0000113",
-      sap_status: "NOPR ORAS", sap_user_status: "APPR", requester: "Pemohon SAP" });
+    assert.deepEqual(fuelOnlyRow, { driver: null, plate: null, odo_start: null, odo_end: null, sap_order: notifications[2],
+      sap_status: "NOPR ORAS", sap_user_status: "NOAP", requester: "Pemohon SAP" });
 
     const manualTrip = (await workflow(admin, { ...assign, snapshot: "4".repeat(32) })).trip;
     const manualAt = new Date(Date.parse(manualTrip.assignedAt) + 2_000).toISOString();
@@ -382,12 +391,12 @@ test("penugasan, pemulihan unggah foto privat, tinjauan, dan tautan BBM terverif
     assert.equal((await sql.query("select count(*)::integer count from public.odo_trip_events where source=$1 and trip_id=$2",
       [source, manualTrip.id])).rows[0].count, 2);
     const actionPipeline = await pipeline("ACTION", { p_limit: 1 });
-    assert.deepEqual(actionPipeline.counts, { ALL: 6, NEW: 1, WAITING: 0, ACTIVE: 0, ACTION: 2, DONE: 3 });
+    assert.deepEqual(actionPipeline.counts, { ALL: 6, NEW: 0, WAITING: 0, ACTIVE: 0, ACTION: 2, DONE: 4 });
     assert.equal(actionPipeline.more, true);
     const donePool = (await pipeline("DONE", { p_notif: "00000115" })).rows[0];
     assert.equal(donePool.request_type, "POOL");
     assert.equal(donePool.trip_status, "VERIFIED");
-    assert.equal(donePool.fuel_status, "NOT_RECORDED");
+    assert.equal(donePool.fuel_status, "TERCATAT");
 
     await sql.exec("reset role; set role authenticated");
     await assert.rejects(sql.query("select * from public.odo_trips"), /permission denied/);

@@ -71,6 +71,14 @@ test("impor dua periode, tanda terima retry, versi terbaru, dan akses database",
       await db.exec(await readFile(new URL(migration, migrations), "utf8"));
     }
     await db.query("insert into auth.users values ($1)", [user]);
+    await db.exec(`insert into public.iw29_cost_centers(cost_center,unit,dept) values('42','Unit SAP','Departemen SAP');
+      insert into public.bbm_sheet_sync(id,source,workbook_hash,captured_at,expected_rows,catalog,report_month)
+        values ('00000000-0000-4000-8000-000000000321','iw29',repeat('a',64),now(),1,
+        '{"units":[],"rates":[{"fuel":"Pertamax","day":"2026-11-01","rate":10000},{"fuel":"Pertamax","day":"2026-12-05","rate":12000}]}','2026-12-01');
+      insert into public.bbm_sheet_current values ('iw29','00000000-0000-4000-8000-000000000321');
+      insert into public.bbm_sheet_rows values
+        ('00000000-0000-4000-8000-000000000321',3,'existing','2026-12-01','00001236','000012347','Unit Lama',
+          'Departemen Lama','Dinas','Pertamax',6,60000,'DD 01','APPR','SAP');`);
     await db.exec("set role service_role");
     const updated = [...ready];
     updated[9] = "BBM PERTAMAX 15 L";
@@ -96,10 +104,10 @@ test("impor dua periode, tanda terima retry, versi terbaru, dan akses database",
     }
     const uploadB = await prepare(fileB, names[1]);
     const b = await commit(uploadB, fileB, names[1]);
-    assert.deepEqual(b.counts, { ready: 1, review: 1, other: 0, revisions: 0, duplicates: 0, read: 3, eligible: 2, skipped: 1 });
+    assert.deepEqual(b.counts, { ready: 1, review: 1, other: 0, revisions: 0, duplicates: 0, read: 3, eligible: 2, skipped: 1, autoRecorded: 1, autoReview: 1 });
     const uploadA = await prepare(fileA, names[0]);
     const a = await commit(uploadA, fileA, names[0]);
-    assert.deepEqual(a.counts, { ready: 0, review: 0, other: 1, revisions: 1, duplicates: 2, read: 4, eligible: 4, skipped: 0 });
+    assert.deepEqual(a.counts, { ready: 0, review: 0, other: 1, revisions: 1, duplicates: 2, read: 4, eligible: 4, skipped: 0, autoRecorded: 2, autoReview: 1 });
     const retried = await commit(uploadA, fileA, names[0]);
     const secondUpload = await prepare(fileA, names[0]);
     const duplicate = await commit(secondUpload, fileA, names[0]);
@@ -109,6 +117,21 @@ test("impor dua periode, tanda terima retry, versi terbaru, dan akses database",
     const active = await db.query("select data->>'liters' as liters from public.iw29_candidates where notif = '00001234'");
     assert.deepEqual(active.rows, [{ liters: "15" }]);
     assert.equal((await db.query("select id from public.iw29_imports")).rows.length, 2);
+    const totals = async (lane) => (await db.query(
+      "select public.bbm_report('iw29',$1,'2026-12-01','','','',0,50) as report", [lane])).rows[0].report;
+    assert.deepEqual((await totals("combined")).summary, { count: 2, liters: 21, cost: 210000 });
+    assert.deepEqual((await totals("pilot")).summary, { count: 1, liters: 15, cost: 150000 });
+    const revision = [...ready];
+    revision[5] = "NOAP";
+    revision[9] = "PERTAMAX 16,5 LITER";
+    const revisionFile = await xlsx([revision]);
+    const revisionName = "IW29_20261201_20261204T211000_WITA_abcdefabcdee.xlsx";
+    const revised = await commit(await prepare(revisionFile, revisionName), revisionFile, revisionName);
+    assert.equal(revised.counts.autoRecorded, 1);
+    assert.deepEqual((await totals("combined")).summary, { count: 2, liters: 22.5, cost: 225000 });
+    assert.equal((await totals("combined")).vehicles.reduce((sum, row) => sum + Number(row.cost), 0), 225000);
+    const row = (await db.query("select sap_user_status,revision from public.bbm_realizations")).rows[0];
+    assert.deepEqual(row, { sap_user_status: "NOAP", revision: 2 });
     const emptyName = "IW29_20261203_20261204T201000_WITA_abcdefabcdee.xlsx";
     const emptyUpload = await prepare(emptyFile, emptyName);
     const unacceptable = { data: { systemStatus: "NOCO ORAS" } };

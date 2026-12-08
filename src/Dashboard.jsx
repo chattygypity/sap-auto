@@ -15,7 +15,7 @@ const shortMonth = (ym) => {
   return m >= 1 && m <= 12 ? monthShortNames[m - 1] : ym;
 };
 const emptyFilters = (month) => ({ month, dept: "", fuel: "", category: "" });
-const monthFor = (lane, master) => (lane === "pilot" ? master.today : master.report_month ?? master.today).slice(0, 7);
+const monthFor = (lane, master) => (lane === "sheets" ? master.report_month ?? master.today : master.today).slice(0, 7);
 
 function compactCurrency(value) {
   const n = Number(value) || 0;
@@ -600,10 +600,10 @@ function TopVehiclesCard({ vehicles, rows, summary, month, onOpenRows }) {
   </section>;
 }
 
-export default function DashboardPage({ session, ready, onOpenBbm }) {
+export default function DashboardPage({ session, ready, revision, onOpenBbm }) {
   const [master, setMaster] = useState(null);
   const [masterAttempt, setMasterAttempt] = useState(0);
-  const [lane, setLane] = useState("sheets");
+  const [lane, setLane] = useState("combined");
   const [applied, setApplied] = useState({});
   const [current, setCurrent] = useState(null);
   const [nonce, setNonce] = useState(0);
@@ -611,7 +611,7 @@ export default function DashboardPage({ session, ready, onOpenBbm }) {
   const defaultMonth = master?.today ? monthFor(lane, master) : "";
   const filters = applied[lane] ?? emptyFilters(defaultMonth);
   const reportQuery = new URLSearchParams({ lane, ...filters, include: "vehicles" }).toString();
-  const key = nonce + ":" + reportQuery;
+  const key = revision + ":" + nonce + ":" + reportQuery;
   const report = current?.key === key ? current.data : null;
   const error = current?.key === key ? current.error : "";
   const options = current?.lane === lane ? current.data ?? current.options : null;
@@ -669,6 +669,9 @@ export default function DashboardPage({ session, ready, onOpenBbm }) {
         <div className="bbm-source-row">
           <span className="bbm-source-label">Sumber data</span>
           <nav className="segmented-control bbm-source-picker" aria-label="Sumber data Dashboard">
+            <button type="button" aria-pressed={lane === "combined"} onClick={() => switchLane("combined")}>
+              <span>Realisasi BBM</span>
+            </button>
             <button type="button" aria-pressed={lane === "sheets"} onClick={() => switchLane("sheets")}>
               <FioriIcon name="sheet" size={15} />
               <span>Salinan Google Sheets</span>
@@ -708,7 +711,7 @@ export default function DashboardPage({ session, ready, onOpenBbm }) {
         Salinan master Google Sheets belum tersedia.
       </MessageStrip>}
 
-      {report?.overlap > 0 && <MessageStrip tone="critical" role="alert" title="Potensi duplikasi data pilot">
+      {lane !== "combined" && report?.overlap > 0 && <MessageStrip tone="critical" role="alert" title="Potensi duplikasi data pilot">
         {report.overlap} transaksi pilot berbagi notifikasi atau order dengan salinan terbaru. Periksa sebelum rekonsiliasi.
       </MessageStrip>}
 

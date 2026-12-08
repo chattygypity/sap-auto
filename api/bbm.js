@@ -136,7 +136,7 @@ export async function getReport(req, res, db, source, role, userId, workflowAdmi
   const lane = search.get("lane") ?? "sheets";
   const month = search.get("month") ?? DAY_WITA.format(new Date()).slice(0, 7);
   const page = search.get("page") ?? "0";
-  if (!["sheets", "pilot"].includes(lane) || !MONTH.test(month) || !/^\d{1,5}$/.test(page)) {
+  if (!["combined", "sheets", "pilot"].includes(lane) || !MONTH.test(month) || !/^\d{1,5}$/.test(page)) {
     throw new HttpError(400, "Periode, sumber, atau halaman laporan tidak valid.");
   }
   const csv = search.get("format") === "csv";
@@ -160,7 +160,7 @@ export async function getReport(req, res, db, source, role, userId, workflowAdmi
     return res.status(200).send("\uFEFF" + lines.join("\r\n"));
   }
   const vehicles = search.get("include") === "vehicles"
-    ? await aggregateTopVehicles(db, source, lane, month, filters)
+    ? (lane === "combined" ? result.vehicles ?? [] : await aggregateTopVehicles(db, source, lane, month, filters))
     : undefined;
   return res.status(200).json({ ...result, ...(vehicles && { vehicles }), month, more: (+page + 1) * PAGE < result.summary.count });
 }

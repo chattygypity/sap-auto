@@ -54,9 +54,10 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
     units: [], trend: [], rows: [transaction],
     vehicles: [{ plate: trip.plate, count: 1, liters: 3.5, cost: 43000, primaryFuel: "Solar", dept: "Operasi", unit: "Sarana" }] };
 
-  async function render(role, run, search = "", dataAdmin = role === "data-admin", bbmOnly = false) {
-    const row = bbmOnly ? { ...poolCandidate, data: { ...poolCandidate.data, description: "PERMINTAAN BBM KENDARAAN" } }
-      : poolCandidate;
+  async function render(role, run, search = "", dataAdmin = role === "data-admin", bbmOnly = false, completed = false) {
+    const row = { ...poolCandidate,
+      ...(bbmOnly && { data: { ...poolCandidate.data, description: "PERMINTAAN BBM KENDARAAN" } }),
+      ...(completed && { sap_completed: true, request_type: bbmOnly ? "BBM_ONLY" : "POOL" }) };
     const dom = new JSDOM('<div id="app"></div>', { url: "https://test.example/" + search, runScripts: "outside-only" });
     const { window } = dom;
     const errors = [];
@@ -72,7 +73,7 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
     const sheetDraft = "00000000-0000-4000-8000-000000000051";
     const oldSheet = "00000000-0000-4000-8000-000000000052";
     const poolDriver = "00000000-0000-4000-8000-000000000011";
-    let workflow = { requestType: null, suggestedRequestType: bbmOnly ? "BBM_ONLY" : "POOL", realized: false, drivers: [{ id: poolDriver, name: trip.driver }],
+    let workflow = { requestType: null, suggestedRequestType: bbmOnly ? "BBM_ONLY" : "POOL", realized: completed, drivers: [{ id: poolDriver, name: trip.driver }],
       vehicles: [{ id: trip.vehicleId, plate: trip.plate }] };
     window.localStorage.setItem("fixture-role", role);
     window.addEventListener("error", (event) => errors.push(event.message));
@@ -153,7 +154,7 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
             counts: { ALL: 65, NEW: 60, WAITING: workflow.trip ? 1 : 0, ACTIVE: 2, ACTION: 1, DONE: 2 },
             rows: [{ ...row, request_type: workflow.requestType, trip_status: workflow.trip?.status,
               driver: workflow.trip?.driverName, plate: workflow.trip?.plate,
-              fuel_status: workflow.realization?.status ?? "NOT_RECORDED", next_action: workflow.trip ? null : "CLASSIFY" }] });
+              fuel_status: workflow.realization?.status ?? "NOT_RECORDED", next_action: workflow.trip ? null : completed ? (bbmOnly ? null : "ASSIGN") : "CLASSIFY" }] });
         }
         return Response.json({ ...access, rows: [row] });
       }
@@ -360,6 +361,20 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
     assert.equal(logs.posts[0].vehicle, "");
     assert.equal(logs.posts[0].unit, "Unit SAP Uji");
   }, "", false, true);
+
+  await render("reviewer", async (window, button, until, logs) => {
+    button("IW29").click();
+    await until(() => window.document.querySelector(".pipeline-table"));
+    const pipeline = window.document.querySelector(".pipeline-table");
+    assert.equal(pipeline.textContent.includes("Penyaluran BBM"), false);
+    assert.equal(pipeline.querySelector('[aria-label="Proses notifikasi 00000042"]'), null);
+    button("Daftar SAP").click();
+    await until(() => window.document.querySelector(".candidate-table"));
+    const row = window.document.querySelector(".candidate-table tbody tr");
+    assert.match(row.textContent, /Selesai/);
+    assert.equal(row.querySelector('[aria-label="Proses notifikasi 00000042"]'), null);
+    assert.equal(logs.posts.length, 0);
+  }, "", false, true, true);
 
   await render("operator", async (window, button, until) => {
     assert.equal(button("Administrasi"), undefined);

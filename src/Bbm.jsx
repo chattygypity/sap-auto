@@ -84,7 +84,7 @@ const monthName = (month) => monthFormat.format(new Date(month + "-01T00:00:00Z"
 const emptyFilters = (month) => ({ month, dept: "", fuel: "", category: "" });
 
 function monthFor(lane, master) {
-  return (lane === "pilot" ? master.today : master.report_month ?? master.today).slice(0, 7);
+  return (lane === "sheets" ? master.report_month ?? master.today : master.today).slice(0, 7);
 }
 
 function Metrics({ report, month }) {
@@ -194,10 +194,10 @@ function ReportTable({ view, report, lane, page, setPage }) {
   </>;
 }
 
-export default function Bbm({ session, initialContext }) {
+export default function Bbm({ session, initialContext, revision }) {
   const [master, setMaster] = useState(null);
   const [masterAttempt, setMasterAttempt] = useState(0);
-  const [lane, setLane] = useState(initialContext?.lane ?? "sheets");
+  const [lane, setLane] = useState(initialContext?.lane ?? "combined");
   const [view, setView] = useState(initialContext?.view ?? "departments");
   const [applied, setApplied] = useState(() => (initialContext?.lane && initialContext?.filters?.month
     ? { [initialContext.lane]: initialContext.filters } : {}));
@@ -222,7 +222,7 @@ export default function Bbm({ session, initialContext }) {
 
   const reportQuery = new URLSearchParams({ lane, ...filters }).toString();
   const params = reportQuery + "&page=" + page;
-  const key = nonce + ":" + params;
+  const key = revision + ":" + nonce + ":" + params;
   const report = current?.key === key ? current.data : null;
   const error = current?.key === key ? current.error : "";
   const options = current?.lane === lane ? current.data ?? current.options : null;
@@ -269,7 +269,7 @@ export default function Bbm({ session, initialContext }) {
       if (!manifest) throw new Error("Ringkasan CSV belum tersedia. Muat ulang halaman sebelum mengunduh.");
       const exported = JSON.parse(manifest);
       const totalsChanged = ["count", "liters", "cost"].some((key) => exported[key] !== report.summary[key]);
-      if (totalsChanged || (lane === "sheets" && exported.capturedAt !== (report.capturedAt ?? null))) {
+      if (totalsChanged || (lane !== "pilot" && exported.capturedAt !== (report.capturedAt ?? null))) {
         setNonce((old) => old + 1);
         throw new Error("Data laporan berubah. Laporan dimuat ulang. Unduh kembali setelah angka diperbarui.");
       }
@@ -291,7 +291,8 @@ export default function Bbm({ session, initialContext }) {
             <h1 id="bbm-title">Laporan BBM</h1>
             <p className="page-subtitle">{lane === "sheets"
               ? "Google Sheets menjadi sumber realisasi harian. Salinan ini dapat dibaca dan diunduh."
-              : "Laporan penyaluran yang tercatat langsung di Pilot Supabase."}</p>
+              : lane === "pilot" ? "Laporan penyaluran yang tercatat langsung di Pilot Supabase."
+                : "Realisasi dari impor SAP, pencatatan Supabase, dan salinan Google Sheets."}</p>
           </div>
           <div className="fiori-header-actions">
             <button type="button" className="secondary bbm-download" disabled={download?.busy || !report?.summary.count} onClick={exportCsv}>
@@ -304,6 +305,9 @@ export default function Bbm({ session, initialContext }) {
         <div className="bbm-source-row">
           <span className="bbm-source-label">Sumber data</span>
           <nav className="segmented-control bbm-source-picker" aria-label="Sumber laporan BBM">
+            <button type="button" aria-pressed={lane === "combined"} onClick={() => switchLane("combined")}>
+              <span>Realisasi BBM</span>
+            </button>
             <button type="button" aria-pressed={lane === "sheets"} onClick={() => switchLane("sheets")}>
               <FioriIcon name="sheet" size={15} />
               <span>Salinan Google Sheets</span>
@@ -333,7 +337,7 @@ export default function Bbm({ session, initialContext }) {
         <div className="loading-lines" aria-hidden="true"><span /><span /></div>
       </div>}
       {master && !master.error && !master.catalog && <MessageStrip tone="info">Salinan master Google Sheets belum tersedia.</MessageStrip>}
-      {report?.overlap > 0 && <MessageStrip tone="critical" role="alert" title="Potensi duplikasi data pilot">
+      {lane !== "combined" && report?.overlap > 0 && <MessageStrip tone="critical" role="alert" title="Potensi duplikasi data pilot">
         {report.overlap} transaksi pilot berbagi notifikasi atau order dengan salinan terbaru. Periksa sebelum rekonsiliasi.
       </MessageStrip>}
       {filters.month && <ReportFilters key={lane + ":" + (initialContext?.key ?? "")} initial={filters}

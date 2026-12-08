@@ -213,12 +213,12 @@ function Dashboard({ session }) {
       dataAdmin={dataAdmin} accountAdmin={accountAdmin}
       section={activeSection} onNavigate={navigate} />
     <main ref={main} tabIndex={-1} className="app-main">
-      {activeSection === "dashboard" && <DashboardPage session={session} ready={Boolean(role)} onOpenBbm={openBbm} />}
+      {activeSection === "dashboard" && <DashboardPage session={session} ready={Boolean(role)} revision={revision} onOpenBbm={openBbm} />}
       <Iw29 session={session} revision={revision} onRole={handleRole} hidden={activeSection !== "iw29"}
         allowOdoRedirect={dataAdmin === false && accountAdmin === false} />
       {role === "reviewer" && <ExportPage hidden={activeSection !== "export"} session={session}
         supabase={supabase} onImport={refreshIw29} />}
-      {activeSection === "bbm" && <Bbm session={session} initialContext={bbmContext} />}
+      {activeSection === "bbm" && <Bbm session={session} revision={revision} initialContext={bbmContext} />}
       {activeSection === "admin" && <AdminData session={session} supabase={supabase} onChange={refreshIw29}
         onOpenExport={role === "reviewer" ? () => navigate("export") : undefined}
         onOpenReports={role ? () => navigate("bbm") : undefined} />}

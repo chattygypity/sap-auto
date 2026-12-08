@@ -450,9 +450,12 @@ function CandidateWorkflow({ session, initialCandidate, completionOnly, busy, on
   const trip = state?.trip;
   const realization = state?.realization;
   const realized = state?.realized || Boolean(realization);
-  const canComplete = realization?.status === "SAP_MENYUSUL";
+  const sapCompleted = Boolean(candidate.sap_completed);
+  const sapReview = state?.sapReview ?? candidate.sap_review;
+  const autoWorkflow = sapCompleted || Boolean(sapReview);
+  const canComplete = !autoWorkflow && realization?.status === "SAP_MENYUSUL";
   const requestType = state?.requestType ?? state?.suggestedRequestType;
-  const canRealize = !completionOnly && !realized && (requestType === "BBM_ONLY" || Boolean(trip));
+  const canRealize = !autoWorkflow && !completionOnly && !realized && (requestType === "BBM_ONLY" || Boolean(trip));
   const poolDestination = candidate.data.description?.match(/\bKEND(?:ARAAN|AARAN)?\.?\s+KE\s+(.+)/i)?.[1]?.trim().slice(0, 120);
   const back = () => guard(() => setStep("overview"));
 
@@ -468,7 +471,7 @@ function CandidateWorkflow({ session, initialCandidate, completionOnly, busy, on
       setState(result);
       const resolved = result.requestType ?? result.suggestedRequestType;
       setKind(resolved ?? "");
-      if (signal && resolved === "BBM_ONLY" && !completionOnly && !result.trip && !result.realized && !result.realization) {
+      if (signal && !initialCandidate.sap_completed && !initialCandidate.sap_review && !result.sapReview && resolved === "BBM_ONLY" && !completionOnly && !result.trip && !result.realized && !result.realization) {
         setStep("fuel");
       }
     } catch (cause) {
@@ -500,7 +503,7 @@ function CandidateWorkflow({ session, initialCandidate, completionOnly, busy, on
           setStep("overview");
         } else if (kind === "BBM_ONLY") {
           setFeedback("Jenis permintaan tersimpan.");
-          setStep("fuel");
+          setStep(autoWorkflow ? "overview" : "fuel");
         } else setFeedback("Penugasan dibatalkan.");
       } else {
         setState(old => ({ ...old, trip: result }));
@@ -529,7 +532,7 @@ function CandidateWorkflow({ session, initialCandidate, completionOnly, busy, on
     load();
   }
 
-  const showType = state && !completionOnly && !trip && !realized &&
+  const showType = state && !completionOnly && !trip && (!realized || sapCompleted) &&
     (step === "classify" || (step === "overview" && requestType !== "BBM_ONLY"));
   const fuelBadge = realization?.status ? statusLabel[realization.status] : (realized ? { label: "Tercatat", tone: "info" } : { label: "Belum tercatat", tone: "neutral" });
   const tMeta = trip ? (tripMeta[trip.status] ?? { label: trip.status, tone: "neutral" }) : null;
@@ -565,10 +568,10 @@ function CandidateWorkflow({ session, initialCandidate, completionOnly, busy, on
         <div><dt>Nama pemohon</dt><dd>{candidate.data.reportedBy || "—"}</dd></div>
         <div><dt>Unit kerja</dt><dd>{state.costCenterUnit || "—"}</dd></div>
       </>}
-      <div>
+      {!sapCompleted && <div>
         <dt>Penyaluran BBM</dt>
         <dd><ObjectStatus tone={fuelBadge.tone} subtle>{fuelBadge.label}</ObjectStatus></dd>
-      </div>
+      </div>}
       {!completionOnly && trip && <div>
         <dt>Trip pool</dt>
         <dd><ObjectStatus tone={tMeta.tone}>{tMeta.label} · {trip.plate}</ObjectStatus></dd>
@@ -603,6 +606,7 @@ function CandidateWorkflow({ session, initialCandidate, completionOnly, busy, on
       </form>}
 
     {state && step === "overview" && <>
+      {sapReview && <MessageStrip tone="critical" title="Tinjau data SAP">{sapReview}</MessageStrip>}
       {completionOnly && !canComplete && <MessageStrip tone="info">Tidak ada data SAP yang perlu dilengkapi untuk notifikasi ini.</MessageStrip>}
       {trip && <section className="operation-trip" aria-label="Ringkasan trip">
         <div className="operation-trip-head">
@@ -623,7 +627,7 @@ function CandidateWorkflow({ session, initialCandidate, completionOnly, busy, on
         {trip && trip.status !== "REVIEW" && <button type="button" className="secondary" disabled={busy} onClick={() => setStep("odometer")}>
           {trip.status === "VERIFIED" ? "Lihat bacaan dan bukti" : "Bantuan pencatatan odometer"}
         </button>}
-        {trip?.status === "WAITING" && !realized && <button type="button" className="secondary danger-action" disabled={busy}
+        {trip?.status === "WAITING" && (!realized || sapCompleted) && <button type="button" className="secondary danger-action" disabled={busy}
           onClick={() => setStep("cancel")}>Batalkan penugasan</button>}
       </div>
     </>}

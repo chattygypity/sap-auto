@@ -1,5 +1,6 @@
 export const counts = {
   read: "Dibaca", eligible: "NOPR ORAS", skipped: "Dilewati",
+  autoRecorded: "Masuk laporan", autoReview: "Tinjau realisasi",
   ready: "Siap", review: "Tinjau", other: "Tanpa indikasi", revisions: "Revisi", duplicates: "Identik"
 };
 

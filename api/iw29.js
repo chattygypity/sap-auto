@@ -2,6 +2,7 @@ import { caller, checked, HttpError, prepareImport, processUpload, RECEIPT, resp
 
 const PAGE_SIZE = 30;
 const SNAPSHOT = "snapshot_key,exported_at,row_number,notif,valid_notif,status,indication,reason,data";
+const WORK_ITEM = SNAPSHOT + ",request_type,sap_completed,sap_review,realization_status,sheets_recorded";
 
 async function list(db, source, params, { userId, role, workflowAdmin }) {
   const view = params.get("view") ?? "imports";
@@ -31,7 +32,7 @@ async function list(db, source, params, { userId, role, workflowAdmin }) {
   if (view === "candidate") {
     const notif = params.get("notif") ?? "";
     if (!/^\d{6,20}$/.test(notif)) throw new HttpError(400, "Nomor notifikasi tidak valid.");
-    const row = checked(await db.from("iw29_candidates").select(SNAPSHOT).eq("source", source)
+    const row = checked(await db.from("iw29_work_items").select(WORK_ITEM).eq("source", source)
       .eq("valid_notif", true).eq("notif", notif).maybeSingle());
     if (!row) throw new HttpError(404, "Notifikasi SAP tidak ditemukan.");
     return { row, role };
@@ -46,14 +47,15 @@ async function list(db, source, params, { userId, role, workflowAdmin }) {
   if (view !== "candidates") throw new HttpError(400, "Tampilan tidak dikenal.");
   const filter = params.get("status") ?? "BBM";
   const notif = params.get("notif") ?? "";
-  const query = db.from("iw29_candidates").select(SNAPSHOT).eq("source", source);
+  const query = db.from("iw29_work_items").select(WORK_ITEM).eq("source", source);
   if (notif && !/^\d{1,20}$/.test(notif)) throw new HttpError(400, "Pencarian menggunakan angka nomor notif.");
   if (notif) query.like("notif", notif + "%");
-  if (filter === "OTHER") query.eq("indication", false);
-  else if (["BBM", "SIAP", "TINJAU"].includes(filter)) {
-    query.eq("indication", true);
-    if (filter !== "BBM") query.eq("status", filter);
-  } else if (filter !== "ALL") throw new HttpError(400, "Filter status tidak valid.");
+  if (filter === "OTHER") query.eq("indication", false).eq("sap_completed", false).is("request_type", null);
+  else if (filter === "BBM") query.or("indication.eq.true,sap_completed.eq.true,request_type.not.is.null");
+  else if (filter === "SELESAI") query.eq("sap_completed", true);
+  else if (filter === "SIAP") query.eq("indication", true).eq("status", "SIAP").eq("sap_completed", false);
+  else if (filter === "TINJAU") query.or("sap_review.not.is.null,and(indication.eq.true,status.eq.TINJAU,sap_completed.eq.false)");
+  else if (filter !== "ALL") throw new HttpError(400, "Filter status tidak valid.");
   const rows = checked(await query.order("exported_at", { ascending: false })
     .order("row_number").order("snapshot_key").range(offset, offset + PAGE_SIZE));
   return { rows: rows.slice(0, PAGE_SIZE), more: rows.length > PAGE_SIZE, role };

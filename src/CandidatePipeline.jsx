@@ -19,20 +19,12 @@ const trips = {
   VERIFIED: { label: "Selesai · Tervalidasi", tone: "positive" }
 };
 
-const fuel = {
-  NOT_RECORDED: { label: "Belum tercatat", tone: "neutral" },
-  TERCATAT: { label: "Tercatat", tone: "info" },
-  SAP_MENYUSUL: { label: "SAP menyusul", tone: "critical" },
-  DISETUJUI: { label: "Disetujui", tone: "positive" },
-  SHEETS: { label: "Tercatat di Sheets", tone: "positive" }
-};
-
 const actions = {
   CLASSIFY: "Pilih jenis permintaan",
   ASSIGN: "Tugaskan driver & kendaraan",
   REVIEW: "Tinjau bacaan odometer",
   COMPLETE_SAP: "Lengkapi SAP",
-  RECORD_FUEL: "Catat penyaluran BBM"
+  REVIEW_SAP: "Tinjau data SAP"
 };
 
 const countsFormat = new Intl.NumberFormat("id-ID");
@@ -77,13 +69,11 @@ export default function CandidatePipeline({ rows, selected, openDetail, onRealiz
         <th scope="col" className="detail-column">Jenis permintaan</th>
         <th scope="col" className="detail-column">Status SAP</th>
         <th scope="col">Status trip</th>
-        <th scope="col" className="detail-column">Penyaluran BBM</th>
         <th scope="col" className="detail-column">Driver / plat</th>
       </tr></thead>
       <tbody>{rows.map(row => {
         const active = row.snapshot_key === selected?.snapshot_key;
         const tripMeta = trips[row.trip_status];
-        const fuelMeta = fuel[row.fuel_status];
         const sapStatus = row.data.systemStatus || "";
         return <tr key={row.snapshot_key} className={active ? "selected-row" : undefined}>
           <td className="mono-cell">
@@ -93,10 +83,11 @@ export default function CandidatePipeline({ rows, selected, openDetail, onRealiz
             <small className="mono-sub">{row.data.order || "—"}</small>
           </td>
           <td className="action-cell">
-            {onRealize && row.fuel_status !== "SHEETS" ?
+            {onRealize && actions[row.next_action] ?
               <button type="button" className="secondary compact-action realize-action" aria-label={"Proses notifikasi " + row.notif}
                 onClick={event => onRealize(row, event.currentTarget)}>Proses notifikasi</button> : "—"}
             {actions[row.next_action] && <small className="next-action-hint">{actions[row.next_action]}</small>}
+            {row.sap_review && row.next_action !== "REVIEW_SAP" && <small className="next-action-hint">{row.sap_review}</small>}
           </td>
           <td className="detail-column">{types[row.request_type] ?? "—"}</td>
           <td className="detail-column">
@@ -104,9 +95,6 @@ export default function CandidatePipeline({ rows, selected, openDetail, onRealiz
           </td>
           <td>
             {tripMeta ? <ObjectStatus tone={tripMeta.tone}>{tripMeta.label}</ObjectStatus> : <span className="muted-dash">—</span>}
-          </td>
-          <td className="detail-column">
-            {fuelMeta ? <ObjectStatus tone={fuelMeta.tone} subtle>{fuelMeta.label}</ObjectStatus> : <span className="muted-dash">—</span>}
           </td>
           <td className="detail-column">
             {row.driver || "—"}
