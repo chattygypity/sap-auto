@@ -298,7 +298,8 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
     await until(() => window.document.querySelector(".pipeline-table"));
     button("Laporan BBM").click();
     await until(() => button("Pilot Supabase"));
-    button("Pilot Supabase").click();
+    assert.equal(button("Pilot Supabase").getAttribute("aria-pressed"), "true");
+    assert.equal(button("Realisasi BBM"), undefined);
     button("Rincian transaksi").click();
     await until(() => window.document.querySelector(".bbm-odo-reference code"));
     assert.equal(button("Rincian transaksi").getAttribute("aria-pressed"), "true");

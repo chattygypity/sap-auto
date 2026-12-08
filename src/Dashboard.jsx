@@ -603,7 +603,7 @@ function TopVehiclesCard({ vehicles, rows, summary, month, onOpenRows }) {
 export default function DashboardPage({ session, ready, revision, onOpenBbm }) {
   const [master, setMaster] = useState(null);
   const [masterAttempt, setMasterAttempt] = useState(0);
-  const [lane, setLane] = useState("combined");
+  const [lane, setLane] = useState("pilot");
   const [applied, setApplied] = useState({});
   const [current, setCurrent] = useState(null);
   const [nonce, setNonce] = useState(0);
@@ -669,9 +669,6 @@ export default function DashboardPage({ session, ready, revision, onOpenBbm }) {
         <div className="bbm-source-row">
           <span className="bbm-source-label">Sumber data</span>
           <nav className="segmented-control bbm-source-picker" aria-label="Sumber data Dashboard">
-            <button type="button" aria-pressed={lane === "combined"} onClick={() => switchLane("combined")}>
-              <span>Realisasi BBM</span>
-            </button>
             <button type="button" aria-pressed={lane === "sheets"} onClick={() => switchLane("sheets")}>
               <FioriIcon name="sheet" size={15} />
               <span>Salinan Google Sheets</span>
@@ -711,7 +708,7 @@ export default function DashboardPage({ session, ready, revision, onOpenBbm }) {
         Salinan master Google Sheets belum tersedia.
       </MessageStrip>}
 
-      {lane !== "combined" && report?.overlap > 0 && <MessageStrip tone="critical" role="alert" title="Potensi duplikasi data pilot">
+      {report?.overlap > 0 && <MessageStrip tone="critical" role="alert" title="Potensi duplikasi data pilot">
         {report.overlap} transaksi pilot berbagi notifikasi atau order dengan salinan terbaru. Periksa sebelum rekonsiliasi.
       </MessageStrip>}
 
