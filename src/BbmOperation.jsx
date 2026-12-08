@@ -77,8 +77,14 @@ function RealizationForm({ session, metadata, candidate, requestType, onDone, on
   const cat = metadata.catalog;
   const sap = candidate?.data;
   const lockSap = candidate?.status === "SIAP";
-  const match = [...new Set(cat.mapping.filter((row) => row.center === sap?.costCenter && row.section === sap?.plantSection)
-    .map((row) => row.unit))];
+  const normalizeUnit = (value) => value?.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+  const match = metadata.costCenterUnit ? [...new Set(cat.units
+    .filter(({ unit }) => normalizeUnit(unit) === normalizeUnit(metadata.costCenterUnit))
+    .map(({ unit }) => unit))] : [];
+  const [vehicleKey, setVehicleKey] = useState("");
+  const vehicleType = cat.vehicles.find(({ key }) => key === vehicleKey)?.type;
+  const sapOrder = /^[0-9]{5,20}$/.test(sap?.order ?? "") ? sap.order : "";
+  const sapRequester = sap?.reportedBy?.length <= 160 ? sap.reportedBy : "";
   const choices = (values) => [...new Set(values)].map((value) => ({ key: value, label: value }));
   const requestId = useRef(null);
   const [invalid, setInvalid] = useState(null);
@@ -204,15 +210,15 @@ function RealizationForm({ session, metadata, candidate, requestType, onDone, on
         <legend>Identitas transaksi</legend>
         <label>Tanggal penyaluran (WITA)<input name="day" type="date" min={sap?.day || "2000-01-01"} max={metadata.today} defaultValue={metadata.today} required /></label>
         <label>Nomor notifikasi<input name="notif" pattern="[0-9]{6,20}" inputMode="numeric" defaultValue={candidate?.notif} readOnly={!!candidate} required /></label>
-        <label>Nomor order<input name="order" pattern="[0-9]{5,20}" inputMode="numeric" defaultValue={sap?.order} readOnly={lockSap} required={!candidate} /></label>
-        {candidate && <label>Status SAP<input name="sapStatus" maxLength={50} defaultValue={sap?.userStatus} readOnly={lockSap} /></label>}
-        <label>Nama pemohon<input name="requester" maxLength={160} required /></label>
+        <label>Nomor order<input name="order" pattern="[0-9]{5,20}" inputMode="numeric" defaultValue={sapOrder} readOnly={Boolean(sapOrder)} required={!candidate} /></label>
+        {candidate && <label>Status SAP<input name="sapStatus" maxLength={50} defaultValue={sap?.systemStatus} readOnly /></label>}
+        <label>Nama pemohon<input name="requester" maxLength={160} defaultValue={sapRequester} readOnly={Boolean(sapRequester)} required /></label>
         <Pick title="Unit kerja" name="unit" required initial={match.length === 1 ? match[0] : ""}
           values={cat.units.map((row) => ({ key: row.unit, label: row.unit + " · " + row.dept }))} />
       </fieldset>
       <fieldset className="bbm-fields" disabled={busy || lookup.busy}>
         <legend>Penyaluran dan kendaraan</legend>
-        <Pick title="Kategori" name="category" required values={choices(["Dinas", "Pribadi"])} />
+        <Pick title="Kategori" name="category" required initial={candidate ? "Dinas" : undefined} values={choices(["Dinas", "Pribadi"])} />
         {lockSap ? <label>Jenis BBM<input name="fuel" value={sap.fuel} readOnly /></label>
           : <Pick title="Jenis BBM" name="fuel" required initial={sap?.fuel} values={choices(cat.rates.map((row) => row.fuel))} />}
         <label>Liter<input name="liters" inputMode="decimal" pattern="[0-9]{1,7}([.,][0-9]{1,6})?" defaultValue={sap?.liters ?? ""} readOnly={lockSap}
@@ -220,7 +226,9 @@ function RealizationForm({ session, metadata, candidate, requestType, onDone, on
         {!requestType && <Pick title="Pengemudi" name="driver" required values={choices(cat.drivers.map((row) => row.name))} />}
         {requestType !== "POOL" && <Pick title={requestType ? "Kendaraan penerima (opsional)" : "Kendaraan"}
           name="vehicle" required={!requestType} placeholder={requestType ? "Tanpa kendaraan penerima" : undefined}
-          values={cat.vehicles.map((row) => ({ key: row.key, label: row.plate }))} />}
+          values={cat.vehicles.map((row) => ({ key: row.key, label: row.plate }))}
+          onChange={(event) => setVehicleKey(event.target.value)} />}
+        {requestType === "BBM_ONLY" && vehicleKey && <label>Tipe kendaraan<input readOnly value={vehicleType || "—"} /></label>}
         {!requestType && <label className="full-field">Tujuan<input name="destination" maxLength={240} required /></label>}
         {!requestType && <div className="full-field odo-lookup-box">
           <div className="bbm-odo-lookup">
@@ -438,7 +446,9 @@ function CandidateWorkflow({ session, initialCandidate, completionOnly, busy, on
   const realization = state?.realization;
   const realized = state?.realized || Boolean(realization);
   const canComplete = realization?.status === "SAP_MENYUSUL";
-  const canRealize = !completionOnly && !realized && (state?.requestType === "BBM_ONLY" || trip);
+  const requestType = state?.requestType ?? state?.suggestedRequestType;
+  const canRealize = !completionOnly && !realized && (requestType === "BBM_ONLY" || Boolean(trip));
+  const poolDestination = candidate.data.description?.match(/\bKEND(?:ARAAN|AARAN)?\.?\s+KE\s+(.+)/i)?.[1]?.trim().slice(0, 120);
   const back = () => guard(() => setStep("overview"));
 
   async function load(signal, refreshCandidate = false) {
@@ -451,7 +461,11 @@ function CandidateWorkflow({ session, initialCandidate, completionOnly, busy, on
       if (signal?.aborted) return;
       if (latest?.row) setCandidate(latest.row);
       setState(result);
-      setKind(result.requestType ?? "");
+      const resolved = result.requestType ?? result.suggestedRequestType;
+      setKind(resolved ?? "");
+      if (signal && resolved === "BBM_ONLY" && !completionOnly && !result.trip && !result.realized && !result.realization) {
+        setStep("fuel");
+      }
     } catch (cause) {
       if (!signal?.aborted) setError(cause.message);
     }
@@ -511,7 +525,7 @@ function CandidateWorkflow({ session, initialCandidate, completionOnly, busy, on
   }
 
   const showType = state && !completionOnly && !trip && !realized &&
-    (step === "classify" || (step === "overview" && state.requestType !== "BBM_ONLY"));
+    (step === "classify" || (step === "overview" && requestType !== "BBM_ONLY"));
   const fuelBadge = realization?.status ? statusLabel[realization.status] : (realized ? { label: "Tercatat", tone: "info" } : { label: "Belum tercatat", tone: "neutral" });
   const tMeta = trip ? (tripMeta[trip.status] ?? { label: trip.status, tone: "neutral" }) : null;
 
@@ -535,10 +549,12 @@ function CandidateWorkflow({ session, initialCandidate, completionOnly, busy, on
     {state && <dl className="operation-summary">
       <div>
         <dt>Status SAP</dt>
-        <dd><span className={"sap-code-tag" + (candidate.data.userStatus?.includes("APPR") && !candidate.data.userStatus?.includes("NOAP") ? " is-appr" : "")}>
-          {candidate.data.userStatus || "—"}
-        </span></dd>
+        <dd><span className="sap-code-tag">{candidate.data.systemStatus || "—"}</span></dd>
       </div>
+      {requestType && <div>
+        <dt>Jenis permintaan SAP</dt>
+        <dd>{requestType === "POOL" ? "Kendaraan pool" : "BBM saja"}</dd>
+      </div>}
       <div>
         <dt>Penyaluran BBM</dt>
         <dd><ObjectStatus tone={fuelBadge.tone} subtle>{fuelBadge.label}</ObjectStatus></dd>
@@ -564,12 +580,12 @@ function CandidateWorkflow({ session, initialCandidate, completionOnly, busy, on
           {kind === "POOL" && <>
             <AvailableAsset title="Driver" options={state.drivers} name="driverId" id="id" label="name" />
             <AvailableAsset title="Kendaraan" options={state.vehicles} name="vehicleId" id="id" label="plate" />
-            <label className="full-field">Tujuan<input name="destination" maxLength={120} placeholder="Masukkan tujuan perjalanan" required /></label>
+            <label className="full-field">Tujuan (opsional)<input name="destination" maxLength={120} defaultValue={poolDestination} /></label>
           </>}
         </fieldset>
         {kind && <div className="bbm-buttons operation-form-actions">
           {step === "classify" && <button type="button" className="secondary" disabled={busy}
-            onClick={() => guard(() => { setKind(state.requestType); setStep("overview"); })}>Kembali ke ringkasan</button>}
+            onClick={() => guard(() => { setKind(requestType ?? ""); setStep("overview"); })}>Kembali ke ringkasan</button>}
           <button type="submit" className="primary" disabled={busy}>
             {kind === "POOL" ? "Tugaskan driver dan kendaraan" : "Simpan jenis permintaan"}
           </button>
@@ -583,7 +599,7 @@ function CandidateWorkflow({ session, initialCandidate, completionOnly, busy, on
           <strong>{trip.driverName} · <span className="plate-inline">{trip.plate}</span></strong>
           <ObjectStatus tone={tMeta.tone}>{tMeta.label}</ObjectStatus>
         </div>
-        <p>Tujuan: {trip.destination}</p>
+        {trip.destination && <p>Tujuan {trip.destination}</p>}
         {trip.distance != null && <p className="mono-inline">Odometer {formatValue(trip.finalStart)}–{formatValue(trip.finalEnd)} km · Jarak {formatValue(trip.distance)} km</p>}
       </section>}
       <div className="bbm-buttons operation-actions">
@@ -602,12 +618,12 @@ function CandidateWorkflow({ session, initialCandidate, completionOnly, busy, on
       </div>
     </>}
 
-    {step === "fuel" && canRealize && <OperationMaster session={session}>{metadata =>
-      <RealizationForm session={session} metadata={metadata} candidate={candidate} requestType={state.requestType}
+    {step === "fuel" && canRealize && <OperationMaster session={session} costCenter={candidate.data.costCenter}>{metadata =>
+      <RealizationForm session={session} metadata={metadata} candidate={candidate} requestType={requestType}
         onDone={finish} onBack={back} busy={busy} onSaving={onSaving} />
     }</OperationMaster>}
 
-    {step === "complete" && canComplete && <CompleteForm row={realization} session={session} onDone={finish}
+    {step === "complete" && canComplete && <CompleteForm row={realization} candidate={candidate} session={session} onDone={finish}
       onBack={back} busy={busy} onSaving={onSaving} />}
 
     {step === "odometer" && trip && <section className="bbm-workflow-trip">
@@ -641,20 +657,21 @@ function CandidateWorkflow({ session, initialCandidate, completionOnly, busy, on
   </div>;
 }
 
-function OperationMaster({ session, children }) {
+function OperationMaster({ session, costCenter, children }) {
   const [master, setMaster] = useState(null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true;
     setError("");
-    send(session, "view=master").then(response => response.json()).then(value => {
+    const params = new URLSearchParams({ view: "master", ...(costCenter && { costCenter }) });
+    send(session, params.toString()).then(response => response.json()).then(value => {
       if (!active) return;
       if (value.catalog) setMaster(value);
       else setError("Master BBM belum tersedia.");
     }).catch(cause => { if (active) setError(cause.message); });
     return () => { active = false; };
-  }, [session.access_token, attempt]);
+  }, [session.access_token, costCenter, attempt]);
   if (error) return <MessageStrip tone="negative" role="alert" actions={
     <button type="button" className="secondary" onClick={() => setAttempt(old => old + 1)}>Coba lagi</button>
   }>{error}</MessageStrip>;
@@ -664,7 +681,7 @@ function OperationMaster({ session, children }) {
   </div>;
 }
 
-function CompleteForm({ row, session, onDone, onBack, busy, onSaving }) {
+function CompleteForm({ row, candidate, session, onDone, onBack, busy, onSaving }) {
   const { error, save } = useSave(session, onSaving, onDone);
   return <section className="bbm-inset" aria-label={"Lengkapi SAP " + row.notif}>
     <p>Perbarui nomor order dan status dari SAP untuk notifikasi <strong>{row.notif}</strong>.</p>
@@ -676,8 +693,9 @@ function CompleteForm({ row, session, onDone, onBack, busy, onSaving }) {
     }}>
       <fieldset className="bbm-fields" disabled={busy}>
         <legend>Data SAP</legend>
-        <label>Nomor order<input name="order" defaultValue={row.sap_order} pattern="[0-9]{5,20}" inputMode="numeric" /></label>
-        <label>Status SAP<input name="sapStatus" defaultValue={row.sap_status} maxLength={50} /></label>
+        <label>Nomor order<input name="order" defaultValue={candidate?.data.order || row.sap_order} pattern="[0-9]{5,20}" inputMode="numeric" /></label>
+        <label>Status SAP<input name="sapStatus" defaultValue={candidate?.data.systemStatus || (row.sap_user_status != null ? row.sap_status : "")} maxLength={50} /></label>
+        <label>User Status SAP<input name="sapUserStatus" defaultValue={candidate?.data.userStatus || (row.sap_user_status ?? row.sap_status)} maxLength={50} /></label>
       </fieldset>
       {error && <MessageStrip tone="negative" role="alert">{error}</MessageStrip>}
       <FormActions busy={busy} onBack={onBack} label="Simpan perubahan" />

@@ -93,7 +93,7 @@ export async function getReport(req, res, db, source, role, userId, workflowAdmi
     const notif = search.get("notif") ?? "";
     if (!/^\d{6,20}$/.test(notif)) throw new HttpError(400, "Nomor notifikasi tidak valid.");
     if (!workflowAdmin && role !== "reviewer") throw new HttpError(403, "Akses pemrosesan notifikasi diperlukan.");
-    const lookup = db.from("bbm_realizations").select("id,notif,day,revision,status,sap_order,sap_status")
+    const lookup = db.from("bbm_realizations").select("id,notif,day,revision,status,sap_order,sap_status,sap_user_status")
       .eq("source", source).eq("notif", notif).maybeSingle();
     if (!workflowAdmin) {
       const [result, request] = await Promise.all([lookup, db.from("bbm_requests").select("notif")
@@ -126,7 +126,11 @@ export async function getReport(req, res, db, source, role, userId, workflowAdmi
     const current = checked(await db.from("bbm_sheet_current").select("sync_id").eq("source", source).maybeSingle());
     const snapshot = current && checked(await db.from("bbm_sheet_sync")
       .select("catalog,captured_at,report_month").eq("id", current.sync_id).single());
-    return res.status(200).json({ ...snapshot, today: DAY_WITA.format(new Date()), role });
+    const costCenter = (search.get("costCenter") ?? "").trim().replace(/\.0+$/, "").replace(/^0+(?=\d)/, "");
+    const unit = /^\d+$/.test(costCenter) && checked(await db.from("iw29_cost_centers")
+      .select("unit").eq("cost_center", costCenter).maybeSingle());
+    const costCenterUnit = unit?.unit ?? null;
+    return res.status(200).json({ ...snapshot, costCenterUnit, today: DAY_WITA.format(new Date()), role });
   }
   if (view !== "report") throw new HttpError(400, "Tampilan BBM tidak dikenal.");
   const lane = search.get("lane") ?? "sheets";
@@ -174,7 +178,8 @@ function postValues(input) {
     if (typeof input.id !== "string" || !UUID.test(input.id) || !Number.isSafeInteger(input.revision) || input.revision < 1) {
       throw new HttpError(400, "Versi realisasi tidak valid.");
     }
-    return { id: input.id, revision: input.revision, order, sapStatus };
+    return { id: input.id, revision: input.revision, order, sapStatus,
+      ...(input.sapUserStatus !== undefined && { sapUserStatus: text("sapUserStatus", 50) }) };
   }
   const day = text("day", 10);
   if (!validDay(day)
@@ -230,7 +235,8 @@ export default async function handler(req, res) {
         (input.operation === "cancel" && (!Number.isSafeInteger(input.revision) || input.revision < 1)) ||
         (input.operation === "save" && input.requestType === "POOL" &&
           (!UUID.test(input.driverId ?? "") || typeof input.vehicleId !== "string" ||
-            input.vehicleId.length > 60 || typeof input.destination !== "string" || input.destination.trim().length > 120))) {
+            input.vehicleId.length > 60 || (input.destination != null &&
+              (typeof input.destination !== "string" || input.destination.trim().length > 120))))) {
         throw new HttpError(400, "Periksa jenis permintaan dan data penugasan.");
       }
       const { snapshot, requestType, operation, revision, driverId, vehicleId, destination } = input;

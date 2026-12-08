@@ -19,8 +19,8 @@ export async function send(session, query, body) {
   return response;
 }
 
-export function Pick({ title, name, values, required, initial, placeholder }) {
-  return <label>{title}<select name={name} defaultValue={initial ?? ""} required={required}>
+export function Pick({ title, name, values, required, initial, placeholder, onChange }) {
+  return <label>{title}<select name={name} defaultValue={initial ?? ""} required={required} onChange={onChange}>
     <option value="">{placeholder ?? (required ? "Pilih" : "Semua")}</option>
     {values.map((value) => <option key={value.key} value={value.key}>{value.label}</option>)}
   </select></label>;

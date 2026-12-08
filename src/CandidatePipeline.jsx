@@ -84,7 +84,7 @@ export default function CandidatePipeline({ rows, selected, openDetail, onRealiz
         const active = row.snapshot_key === selected?.snapshot_key;
         const tripMeta = trips[row.trip_status];
         const fuelMeta = fuel[row.fuel_status];
-        const sapStatus = row.data.userStatus || "";
+        const sapStatus = row.data.systemStatus || "";
         return <tr key={row.snapshot_key} className={active ? "selected-row" : undefined}>
           <td className="mono-cell">
             <button type="button" className="text-button notification-link" aria-expanded={active}
@@ -100,7 +100,7 @@ export default function CandidatePipeline({ rows, selected, openDetail, onRealiz
           </td>
           <td className="detail-column">{types[row.request_type] ?? "—"}</td>
           <td className="detail-column">
-            {sapStatus ? <span className={"sap-code-tag" + (sapStatus.includes("APPR") && !sapStatus.includes("NOAP") ? " is-appr" : "")}>{sapStatus}</span> : "—"}
+            {sapStatus ? <span className="sap-code-tag">{sapStatus}</span> : "—"}
           </td>
           <td>
             {tripMeta ? <ObjectStatus tone={tripMeta.tone}>{tripMeta.label}</ObjectStatus> : <span className="muted-dash">—</span>}

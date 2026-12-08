@@ -271,7 +271,8 @@ test("penugasan, pemulihan unggah foto privat, tinjauan, dan tautan BBM terverif
     for (const [index, notif] of notifications.entries()) {
       await sql.query("insert into public.iw29_snapshots values($1,$2,$3,now(),$4,$5,true,'TINJAU',false,'',$6)",
         [source, String(index + 1).repeat(32), id(70), index + 1, notif,
-          JSON.stringify({ day: "2026-11-02", userStatus: "NOAP" })]);
+          JSON.stringify({ day: "2026-11-02", systemStatus: "NOPR ORAS", userStatus: "NOAP",
+            ...(index === 2 && { description: "PERM. BBM KENDARAAN", order: "0000113", reportedBy: "Pemohon SAP", userStatus: "APPR" }) })]);
     }
     await sql.query("insert into public.bbm_sheet_rows values($1,3,'historical','2026-11-03',$2,'0000117'," +
       "'Sarana','Operasi','Dinas','Solar',1,10000,'DD 2','APPR','SAP')", [id(5), notifications[5]]);
@@ -284,7 +285,7 @@ test("penugasan, pemulihan unggah foto privat, tinjauan, dan tautan BBM terverif
     }
     await assert.rejects(pipeline("ALL", {}, bbm), { code: "PT403" });
     const initialPipeline = await pipeline("ALL", { p_limit: 1 });
-    assert.deepEqual(initialPipeline.counts, { ALL: 6, NEW: 5, WAITING: 0, ACTIVE: 0, ACTION: 0, DONE: 1 });
+    assert.deepEqual(initialPipeline.counts, { ALL: 6, NEW: 4, WAITING: 0, ACTIVE: 0, ACTION: 1, DONE: 1 });
     assert.equal(initialPipeline.rows.length, 1);
     assert.equal(initialPipeline.more, true);
     assert.equal((await pipeline("DONE")).rows[0].fuel_status, "SHEETS");
@@ -316,7 +317,7 @@ test("penugasan, pemulihan unggah foto privat, tinjauan, dan tautan BBM terverif
     assert.equal(poolFuel.status, "SAP_MENYUSUL");
     const waitingPipeline = await pipeline("WAITING", { p_status: "BBM" });
     assert.equal(waitingPipeline.counts.WAITING, 1);
-    assert.equal(waitingPipeline.counts.ACTION, 1);
+    assert.equal(waitingPipeline.counts.ACTION, 2);
     assert.equal(waitingPipeline.rows[0].next_action, "COMPLETE_SAP");
     assert.equal(waitingPipeline.rows[0].driver, "Driver Uji");
     const captureAt = new Date(Date.parse(pool.assignedAt) + 2_000).toISOString();
@@ -341,8 +342,9 @@ test("penugasan, pemulihan unggah foto privat, tinjauan, dan tautan BBM terverif
     const poolRow = reportWithPool.rows.find(row => row.id === poolFuel.id);
     assert.deepEqual([poolRow.request_type, poolRow.odo_trip_id, poolRow.distance_km], ["POOL", pool.id, 50]);
 
-    const second = { ...assign, snapshot: "2".repeat(32) };
+    const second = { ...assign, snapshot: "2".repeat(32), destination: "" };
     const waiting = (await workflow(admin, second)).trip;
+    assert.equal(waiting.destination, null);
     assert.equal((await workflow(admin, { ...second, operation: "cancel", revision: waiting.revision })).trip, null);
     const reassigned = (await workflow(admin, second)).trip;
     assert.notEqual(reassigned.id, waiting.id);
@@ -353,12 +355,17 @@ test("penugasan, pemulihan unggah foto privat, tinjauan, dan tautan BBM terverif
       uploadId: id(76), png: anotherPng });
     assert.equal(driverEnd.status, "REVIEW");
 
-    const onlyFuel = { operation: "save", requestType: "BBM_ONLY", snapshot: "3".repeat(32) };
-    assert.equal((await workflow(admin, onlyFuel)).trip, null);
-    const fuelReceipt = await realize({ ...fuel, requestId: id(77), snapshot: onlyFuel.snapshot });
-    const [fuelOnlyRow] = (await sql.query("select driver,plate,odo_start,odo_end from public.bbm_realizations where id=$1",
-      [fuelReceipt.id])).rows;
-    assert.deepEqual(fuelOnlyRow, { driver: null, plate: null, odo_start: null, odo_end: null });
+    const onlyFuel = "3".repeat(32);
+    const automatic = (await pipeline("ACTION", { p_notif: notifications[2] })).rows[0];
+    assert.deepEqual([automatic.request_type, automatic.next_action], ["BBM_ONLY", "RECORD_FUEL"]);
+    const autoState = await rpc("bbm_request_state", { p_source: source, p_actor: admin, p_notif: notifications[2] });
+    assert.deepEqual([autoState.data.requestType, autoState.data.suggestedRequestType], [null, "BBM_ONLY"]);
+    const fuelReceipt = await realize({ ...fuel, requestId: id(77), snapshot: onlyFuel });
+    assert.equal(fuelReceipt.status, "DISETUJUI");
+    const [fuelOnlyRow] = (await sql.query("select driver,plate,odo_start,odo_end,sap_order,sap_status,sap_user_status,requester " +
+      "from public.bbm_realizations where id=$1", [fuelReceipt.id])).rows;
+    assert.deepEqual(fuelOnlyRow, { driver: null, plate: null, odo_start: null, odo_end: null, sap_order: "0000113",
+      sap_status: "NOPR ORAS", sap_user_status: "APPR", requester: "Pemohon SAP" });
 
     const manualTrip = (await workflow(admin, { ...assign, snapshot: "4".repeat(32) })).trip;
     const manualAt = new Date(Date.parse(manualTrip.assignedAt) + 2_000).toISOString();
@@ -374,8 +381,8 @@ test("penugasan, pemulihan unggah foto privat, tinjauan, dan tautan BBM terverif
       ["VERIFIED", 1500, 1555, 55]);
     assert.equal((await sql.query("select count(*)::integer count from public.odo_trip_events where source=$1 and trip_id=$2",
       [source, manualTrip.id])).rows[0].count, 2);
-    const actionPipeline = await pipeline("ACTION", { p_limit: 2 });
-    assert.deepEqual(actionPipeline.counts, { ALL: 6, NEW: 1, WAITING: 0, ACTIVE: 0, ACTION: 3, DONE: 2 });
+    const actionPipeline = await pipeline("ACTION", { p_limit: 1 });
+    assert.deepEqual(actionPipeline.counts, { ALL: 6, NEW: 1, WAITING: 0, ACTIVE: 0, ACTION: 2, DONE: 3 });
     assert.equal(actionPipeline.more, true);
     const donePool = (await pipeline("DONE", { p_notif: "00000115" })).rows[0];
     assert.equal(donePool.request_type, "POOL");

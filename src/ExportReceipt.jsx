@@ -16,8 +16,9 @@ export function ReceiptSummary({ receipt }) {
       {receipt.id && <small className="receipt-id mono-inline">Tanda terima {receipt.id}</small>}
     </div>
     {receipt.archived_at && <p>Admin Data dapat memulihkan batch ini dari Administrasi.</p>}
+    {receipt.counts.eligible === 0 && <p>Tidak ada baris dengan SysStatus NOPR ORAS.</p>}
     <dl>{Object.entries(counts).map(([key, label]) =>
-      <div key={key}><dt>{label}</dt><dd className="numeric">{receipt.counts[key]}</dd></div>)}</dl>
+      <div key={key}><dt>{label}</dt><dd className="numeric">{receipt.counts[key] ?? "—"}</dd></div>)}</dl>
   </div>;
 }
 

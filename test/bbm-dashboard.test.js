@@ -30,15 +30,15 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
     build: { write: false, minify: false }
   });
   const code = bundled.output.find((file) => file.type === "chunk" && file.isEntry).code;
-  const row = {
+  const poolCandidate = {
     snapshot_key: "a".repeat(32), exported_at: "2026-12-05T13:00:00Z", notif: "00000042",
     valid_notif: true, status: "SIAP", indication: true, data: {
-      day: "2026-12-03", order: "0000042", fuel: "Solar", liters: 3.5, userStatus: "APPR",
-      description: "Data uji", costCenter: "CC", plantSection: "PS"
+      day: "2026-12-03", order: "0000042", fuel: "Solar", liters: 3.5, systemStatus: "NOPR ORAS", userStatus: "APPR",
+      description: "PERMINTAAN KENDARAAN KE MAKASSAR", reportedBy: "Pemohon Uji", costCenter: "4101200000", plantSection: "PS"
     }
   };
   const master = { today: "2026-12-06", report_month: "2026-11-01", catalog: {
-    units: [{ unit: "Sarana", dept: "Operasi" }], vehicles: [{ key: "DD01", plate: "DD 01" }],
+    units: [{ unit: "Sarana", dept: "Operasi" }], vehicles: [{ key: "DD01", plate: "DD 01", type: "Tipe Kendaraan Uji" }],
     drivers: [{ name: "Pengemudi Uji" }], rates: [{ fuel: "Solar" }],
     mapping: [{ center: "CC", section: "PS", unit: "Sarana" }]
   } };
@@ -54,7 +54,9 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
     units: [], trend: [], rows: [transaction],
     vehicles: [{ plate: trip.plate, count: 1, liters: 3.5, cost: 43000, primaryFuel: "Solar", dept: "Operasi", unit: "Sarana" }] };
 
-  async function render(role, run, search = "", dataAdmin = role === "data-admin") {
+  async function render(role, run, search = "", dataAdmin = role === "data-admin", bbmOnly = false) {
+    const row = bbmOnly ? { ...poolCandidate, data: { ...poolCandidate.data, description: "PERMINTAAN BBM KENDARAAN" } }
+      : poolCandidate;
     const dom = new JSDOM('<div id="app"></div>', { url: "https://test.example/" + search, runScripts: "outside-only" });
     const { window } = dom;
     const errors = [];
@@ -70,7 +72,7 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
     const sheetDraft = "00000000-0000-4000-8000-000000000051";
     const oldSheet = "00000000-0000-4000-8000-000000000052";
     const poolDriver = "00000000-0000-4000-8000-000000000011";
-    let workflow = { requestType: null, realized: false, drivers: [{ id: poolDriver, name: trip.driver }],
+    let workflow = { requestType: null, suggestedRequestType: bbmOnly ? "BBM_ONLY" : "POOL", realized: false, drivers: [{ id: poolDriver, name: trip.driver }],
       vehicles: [{ id: trip.vehicleId, plate: trip.plate }] };
     window.localStorage.setItem("fixture-role", role);
     window.addEventListener("error", (event) => errors.push(event.message));
@@ -177,7 +179,9 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
         workflow = { ...workflow, realization: { ...transaction, status: "DISETUJUI", revision: 2 } };
         return Response.json({ id: transaction.id, status: "DISETUJUI", revision: 2 });
       }
-      if (query.get("view") === "master") return Response.json(master);
+      if (query.get("view") === "master") {
+        return Response.json({ ...master, costCenterUnit: query.get("costCenter") === row.data.costCenter ? "  SARANA  " : null });
+      }
       if (query.get("view") === "request") return Response.json(workflow);
       requests.push(Object.fromEntries(query));
       if (query.get("format") === "csv") return new Response("data CSV fixture", {
@@ -212,7 +216,7 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
     await until(() => window.document.querySelector(".pipeline-table"));
     assert.equal(button("Pipeline").getAttribute("aria-pressed"), "true");
     assert.equal(window.document.querySelector('.pipeline-stage-controls button[aria-pressed=true] .pipeline-count').textContent, "65");
-    button(row.notif).click();
+    button(poolCandidate.notif).click();
     await until(() => window.document.querySelector("#notification-title"));
     const action = window.document.querySelector("#notification-detail .detail-action");
     assert.equal(action.closest("#notification-detail")?.id, "notification-detail");
@@ -220,19 +224,19 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
     await until(() => window.document.querySelector(".bbm-operation select"));
     const modal = window.document.querySelector("dialog[open]");
     const type = modal.querySelector("select");
-    assert.equal(type.value, "");
+    assert.equal(type.value, "POOL");
     assert.equal(window.document.activeElement.id, "operation-title");
     assert.equal(button("IW29").getAttribute("aria-current"), "page");
     assert.equal(logs.requests.length, dashRequests);
-    type.value = "POOL";
-    type.dispatchEvent(new window.Event("change", { bubbles: true }));
+    const assignment = type.form.elements;
+    assert.equal(assignment.destination.value, "MAKASSAR");
+    assignment.driverId.selectedIndex = 1;
+    assignment.driverId.dispatchEvent(new window.Event("change", { bubbles: true }));
     await until(() => button("Tugaskan driver dan kendaraan"));
     modal.dispatchEvent(new window.Event("cancel", { cancelable: true }));
     await until(() => button("Lanjut mengisi"));
     assert.equal(modal.open, true);
     button("Lanjut mengisi").click();
-    const assignment = type.form.elements;
-    assignment.driverId.selectedIndex = 1;
     assignment.vehicleId.value = trip.vehicleId;
     assignment.destination.value = "Makassar";
     button("Tugaskan driver dan kendaraan").click();
@@ -251,16 +255,17 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
     assert.equal(fields.liters.value, "3.5");
     assert.equal(fields.liters.readOnly, true);
     assert.equal(fields.unit.value, "Sarana");
-    fields.requester.value = "Pemohon Uji";
-    fields.category.value = "Dinas";
+    assert.equal(fields.requester.value, "Pemohon Uji");
+    assert.equal(fields.category.value, "Dinas");
+    assert.equal(fields.sapStatus.value, "NOPR ORAS");
     fields.delivered.checked = true;
     assert.equal(fields.driver, undefined);
     assert.equal(fields.odoStart, undefined);
     assert.equal(button("Cari perjalanan terverifikasi"), undefined);
     button("Simpan penyaluran").click();
     await until(() => window.document.body.textContent.includes("Pengiriman belum terkonfirmasi."));
-    assert.equal(logs.posts[1].snapshot, row.snapshot_key);
-    assert.equal(logs.posts[1].notif, row.notif);
+    assert.equal(logs.posts[1].snapshot, poolCandidate.snapshot_key);
+    assert.equal(logs.posts[1].notif, poolCandidate.notif);
     assert.equal(logs.posts[1].delivered, true);
     assert.equal(logs.posts[1].odoTripId, undefined);
     button("Simpan penyaluran").click();
@@ -269,8 +274,9 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
     assert.match(modal.textContent, /Penyaluran tersimpan/);
     button("Lengkapi SAP").click();
     await until(() => button("Simpan perubahan"));
-    modal.querySelector("input[name=order]").value = row.data.order;
-    modal.querySelector("input[name=sapStatus]").value = "APPR";
+    modal.querySelector("input[name=order]").value = poolCandidate.data.order;
+    assert.equal(modal.querySelector("input[name=sapStatus]").value, "NOPR ORAS");
+    assert.equal(modal.querySelector("input[name=sapUserStatus]").value, "APPR");
     button("Simpan perubahan").click();
     await until(() => modal.textContent.includes("Data SAP diperbarui"));
     assert.equal(logs.posts.at(-1).action, "complete");
@@ -324,6 +330,31 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
     await until(() => window.document.querySelector(".bbm-filters select[name=dept]")?.value === "Operasi");
     assert.equal(window.document.querySelector(".bbm input[name=notif], .bbm button[aria-label*=Proses]"), null);
   });
+
+  await render("reviewer", async (window, button, until, logs) => {
+    button("IW29").click();
+    const action = () => window.document.querySelector('[aria-label="Proses notifikasi 00000042"]');
+    await until(action);
+    action().click();
+    await until(() => button("Simpan penyaluran"));
+    const form = window.document.querySelector("dialog[open] .bbm-form");
+    const fields = form.elements;
+    assert.equal(fields.vehicle.required, false);
+    assert.equal(fields.vehicle.value, "");
+    assert.equal(fields.driver, undefined);
+    fields.vehicle.value = "DD01";
+    fields.vehicle.dispatchEvent(new window.Event("change", { bubbles: true }));
+    await until(() => [...form.querySelectorAll("input[readonly]")].some(input => input.value === "Tipe Kendaraan Uji"));
+    fields.vehicle.value = "";
+    fields.vehicle.dispatchEvent(new window.Event("change", { bubbles: true }));
+    await until(() => !form.textContent.includes("Tipe kendaraan"));
+    fields.delivered.checked = true;
+    button("Simpan penyaluran").click();
+    await until(() => form.isConnected === false);
+    assert.equal(logs.posts.length, 1);
+    assert.equal(logs.posts[0].action, "approve");
+    assert.equal(logs.posts[0].vehicle, "");
+  }, "", false, true);
 
   await render("operator", async (window, button, until) => {
     assert.equal(button("Administrasi"), undefined);

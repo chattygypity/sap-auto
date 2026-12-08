@@ -8,12 +8,12 @@ const MAX_ROWS = 15000;
 const MAX_EXPANDED_BYTES = 40 * 1024 * 1024;
 const FIELDS = ["NOTIFDATE", "NOTIFICATION", "ORDER", "DESCRIPTION", "SYSTEMSTATUS",
   "USERSTATUS", "COSTCENTER", "PLANTSECTION", "REPORTEDBY", "SORTFIELD"];
-const ALIASES = { SYSSTATUS: "SYSTEMSTATUS", PLS: "PLANTSECTION", REPORTBY: "REPORTEDBY" };
+const ALIASES = { SYSSTATUS: "SYSTEMSTATUS", PLS: "PLANTSECTION", REPORTBY: "REPORTEDBY", SORTFILED: "SORTFIELD" };
 const FUELS = { PERTAMAX: "Pertamax", DEXLITE: "Dexlite", PERTALITE: "Pertalite",
   PREMIUM: "Premium", SOLAR: "Solar", "BIO SOLAR": "Biosolar", BIOSOLAR: "Biosolar",
   "PERTAMINA DEX": "Pertamina Dex" };
 const INDICATION = /\b(BBM|BHN\s+BAKAR|BAHAN\s+BAKAR|PERTAMAX|PERTALITE|DEXLITE|PREMIUM|BIOSOLAR|SOLAR|PERTAMINA\s+DEX)\b/;
-const QUANTITY = /\b(PERTAMINA\s+DEX|PERTAMAX|PERTALITE|DEXLITE|PREMIUM|BIO\s*SOLAR|SOLAR)\s*[:=\-]?\s*([0-9]+(?:[.,][0-9]+)?)\s*(?:LITER|L)\b/;
+const QUANTITY = /\b(PERTAMINA\s+DEX|PERTAMAX|PERTALITE|DEXLITE|PREMIUM|BIO\s*SOLAR|SOLAR)\s*[:=\-]?\s*([0-9]+(?:[.,][0-9]+)?)\s*(?:LITER|L)\b/g;
 const NOTIF = /^[0-9]{6,20}$/;
 
 export class InvalidWorkbook extends Error {}
@@ -66,7 +66,8 @@ function normalize(number, values) {
   const userStatus = user.toUpperCase();
   const tokens = userStatus.split(" ");
   const indication = INDICATION.test([sortField, description].join(" ").toUpperCase());
-  const quantity = QUANTITY.exec(sortField.toUpperCase());
+  const quantities = [...sortField.toUpperCase().matchAll(QUANTITY)];
+  const quantity = quantities.length === 1 ? quantities[0] : null;
   const fuel = FUELS[quantity?.[1]] ?? "";
   const litersValue = quantity ? Number(quantity[2].replace(",", ".")) : NaN;
   const liters = Number.isFinite(litersValue) ? litersValue : null;
@@ -132,17 +133,19 @@ export async function parseWorkbook(bytes) {
       if (missing.length) continue;
       const columns = FIELDS.map((field) => names.indexOf(field));
       const rows = [];
+      const statusColumn = names.indexOf("SYSTEMSTATUS");
+      let read = 0;
       for (let item = index + 1; item < data.length; item++) {
         const values = data[item];
         if (!values.some((value) => clean(value))) continue;
-        if (rows.length === MAX_ROWS) throw new InvalidWorkbook("Satu file boleh memuat sampai 15.000 baris IW29.");
+        if (++read > MAX_ROWS) throw new InvalidWorkbook("Satu file boleh memuat sampai 15.000 baris IW29.");
+        if (clean(values[statusColumn]).toUpperCase() !== "NOPR ORAS") continue;
         const normalized = normalize(item + 1, columns.map((column) => values[column]));
         if (Object.values(normalized.data).some((value) => typeof value === "string" && value.length > 4000)
           || normalized.notif.length > 4000) throw new InvalidWorkbook("Ada isi kolom IW29 melebihi 4.000 karakter.");
         rows.push(normalized);
       }
-      if (!rows.length) throw new InvalidWorkbook("Excel IW29 tidak memuat baris data.");
-      return rows;
+      return { rows, read };
     }
   }
   throw new InvalidWorkbook("Layout IW29 tidak cocok. Kolom yang belum ditemukan: " + closest.join(", "));

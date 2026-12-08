@@ -59,7 +59,7 @@ test("antrean perangkat, sesi ganda, pemulihan file dan tanda terima impor", asy
     const receipt = (await db.query("select public.iw29_commit_import($1,$2,$3,$4,$5,$6) as result",
       [upload.upload_id, reviewer, "f".repeat(64), day, "2025-06-01T10:50:01+08:00", JSON.stringify([
         { snapshot_key: "d".repeat(32), row_number: 2, notif: "00000123", valid_notif: true,
-          status: "SIAP", indication: true, reason: "", data: { order: "0012345", liters: 10 } }
+          status: "SIAP", indication: true, reason: "", data: { order: "0012345", liters: 10, systemStatus: "NOPR ORAS" } }
       ])])).rows[0].result;
     const done = await call("pc", pc, "finalize", scoped);
     assert.equal(done.status, "COMPLETED");

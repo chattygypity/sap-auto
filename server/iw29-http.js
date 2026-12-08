@@ -106,12 +106,9 @@ export async function processUpload(db, source, userId, uploadId) {
   const bytes = Buffer.from(await download.data.arrayBuffer());
   if (bytes.length !== upload.byte_size) throw new InvalidWorkbook("Ukuran file berbeda dari unggahan yang didaftarkan.");
   const digest = createHash("sha256").update(bytes).digest("hex");
-  const previous = checked(await db.from("iw29_imports").select("id").eq("source", source)
-    .eq("sha256", digest).maybeSingle());
-  const meta = reportMetadata(upload.file_name);
-  const rows = previous ? [] : await parseWorkbook(bytes);
+  const { rows, read } = await parseWorkbook(bytes);
   const receipt = checked(await db.rpc("iw29_commit_import", { p_upload: upload.id, p_user: userId,
-    p_sha256: digest, p_selected: meta.selected, p_exported: meta.exported, p_rows: rows }));
+    p_sha256: digest, p_selected: meta.selected, p_exported: meta.exported, p_rows: rows, p_read: read }));
   if (receipt.already && receipt.object_path !== path) {
     const { error } = await storage.remove([path]);
     if (error) console.error("iw29 duplicate archive cleanup", error.name);

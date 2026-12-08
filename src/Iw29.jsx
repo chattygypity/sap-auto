@@ -71,7 +71,7 @@ function ImportsTable({ rows }) {
         <th scope="col" className="numeric" key={label}>{label}</th>)}</tr></thead>
       <tbody>{rows.map((row) => <tr key={row.id}>
         <td><strong>{row.file_name}</strong><small>{wita.format(new Date(row.imported_at))}</small></td>
-        {Object.keys(counts).map((key) => <td className="numeric" key={key}>{row.counts[key]}</td>)}
+        {Object.keys(counts).map((key) => <td className="numeric" key={key}>{row.counts[key] ?? "—"}</td>)}
       </tr>)}</tbody>
     </table>
   </div>;
@@ -103,7 +103,7 @@ function CandidatesTable({ rows, selected, openDetail, onRealize }) {
           <td className="detail-column date-cell">{sapDate(row.data.day)}</td>
           <td className="detail-column">{row.data.fuel || "—"}</td>
           <td className="detail-column numeric">{liters(row.data.liters)}</td>
-          <td><CandidateStatus row={row} />{row.data.userStatus && <small>{row.data.userStatus}</small>}</td>
+          <td><CandidateStatus row={row} />{row.data.systemStatus && <small>{row.data.systemStatus}</small>}</td>
           <td className="detail-column description-cell"><span>{row.data.description || "—"}</span></td>
           <td className="detail-column date-cell">{wita.format(new Date(row.exported_at))}</td>
           {onRealize && <td className="action-cell">{row.valid_notif &&
@@ -134,7 +134,7 @@ function RevisionHistory({ session, notification, revision }) {
           <div><dt>Tanggal SAP</dt><dd>{sapDate(row.data.day)}</dd></div>
           <div><dt>Jenis BBM</dt><dd>{row.data.fuel || "—"}</dd></div>
           <div><dt>Liter</dt><dd>{liters(row.data.liters)}</dd></div>
-          <div><dt>Status SAP</dt><dd>{row.data.userStatus || "—"}</dd></div>
+          <div><dt>Status SAP</dt><dd>{row.data.systemStatus || "—"}</dd></div>
           {row.data.sortField && <div><dt>Sort field</dt><dd>{row.data.sortField}</dd></div>}
         </dl>
         {row.data.description && <p>{row.data.description}</p>}
@@ -174,7 +174,7 @@ function NotificationDetail({ row, session, revision, onClose, onRealize, onComp
     </div>
     <dl className="notification-fields">
       <div><dt>Nomor order</dt><dd className="mono-inline">{data.order || "—"}</dd></div>
-      <div><dt>Status SAP</dt><dd>{data.userStatus || "—"}</dd></div>
+      <div><dt>Status SAP</dt><dd>{data.systemStatus || "—"}</dd></div>
       <div><dt>Tanggal SAP</dt><dd>{sapDate(data.day)}</dd></div>
       <div><dt>Jenis BBM / liter</dt><dd>{data.fuel || "—"} · {liters(data.liters)}</dd></div>
       <div><dt>Waktu ekspor (WITA)</dt><dd>{wita.format(new Date(row.exported_at))}</dd></div>

@@ -526,7 +526,8 @@ function driverScreen() {
     const destRow = el('div', undefined, 'card-heading');
     destRow.append(el('span', 'Tujuan / lokasi perjalanan', 'meta-label'),
       badge(active ? 'Dalam perjalanan' : 'Menunggu berangkat', active ? 'info' : 'pending'));
-    details.append(destRow, el('strong', task.destination));
+    details.append(destRow);
+    if (task.destination) details.append(el('strong', task.destination));
     if (task.notif) details.append(el('p', 'Notifikasi ' + task.notif, 'muted mono-sub'));
     startForm.prepend(details);
   } else {
@@ -586,7 +587,7 @@ function driverScreen() {
     const item = el('details', undefined, 'history-item');
     const row = el('summary', undefined, 'history-summary');
     const meta = el('div');
-    meta.append(el('strong', trip.plate + ' · ' + trip.destination),
+    meta.append(el('strong', [trip.plate, trip.destination].filter(Boolean).join(' · ')),
       el('p', [trip.notif && 'Notifikasi ' + trip.notif, time(trip.startAt)].filter(Boolean).join(' · '), 'muted'));
     row.append(meta, badge(labels[trip.status] || trip.status, statusTone[trip.status]));
     item.append(row, readings(trip));

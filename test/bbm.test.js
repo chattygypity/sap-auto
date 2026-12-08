@@ -39,7 +39,7 @@ test("salinan lengkap, laporan historis, penyaluran pilot, dan pelengkapan SAP",
     const published = (await db.query("select public.bbm_publish_sheet_snapshot($1) result",[sync])).rows[0].result;
     assert.equal(published.rows, 3);
     await db.query("insert into public.iw29_imports(id,source,sha256,file_name,object_path,selected_on,exported_at) values($1,$2,$3,'fixture','fixture','2026-11-03','2026-11-03T12:00:00Z')",[id(12),source,"e".repeat(64)]);
-    const sap = { day:"2026-11-03", order:"", fuel:"Solar", liters:3, userStatus:"NOAP" };
+    const sap = { day:"2026-11-03", order:"", fuel:"Solar", liters:3, systemStatus:"NOPR ORAS", userStatus:"NOAP" };
     await db.query("insert into public.iw29_snapshots values($1,$2,$3,'2026-11-03T12:00:00Z',2,'00000042',true,'TINJAU',true,'', $4)",
       [source,"a".repeat(32),id(12),JSON.stringify(sap)]);
     await db.exec("set role service_role");
@@ -69,9 +69,13 @@ test("salinan lengkap, laporan historis, penyaluran pilot, dan pelengkapan SAP",
     await assert.rejects(post(reviewer,"approve",inputs), /disalurkan/);
     const pending = await post(reviewer,"approve",{...inputs,delivered:true});
     assert.equal(pending.status,"SAP_MENYUSUL");
-    const completed = await post(reviewer,"complete",{id:pending.id,revision:1,order:"0000042",sapStatus:"APPR"});
+    const completion = { id: pending.id, revision: 1, order: "0000042",
+      sapStatus: "NOPR ORAS", sapUserStatus: "APPR" };
+    const completed = await post(reviewer,"complete",completion);
     assert.deepEqual(completed,{id:pending.id,revision:2,status:"DISETUJUI"});
-    assert.equal((await post(reviewer,"complete",{id:pending.id,revision:1,order:"0000042",sapStatus:"APPR"})).already,true);
+    assert.equal((await post(reviewer,"complete",completion)).already,true);
+    const storedStatuses = await db.query("select sap_status,sap_user_status from public.bbm_realizations where id=$1", [pending.id]);
+    assert.deepEqual(storedStatuses.rows, [{ sap_status: "NOPR ORAS", sap_user_status: "APPR" }]);
     const pilot = await report("pilot");
     assert.deepEqual(pilot.summary,{count:2,liters:4.5,cost:55553});
     assert.deepEqual((await report("sheets")).summary,old.summary);
