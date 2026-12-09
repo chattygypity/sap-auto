@@ -68,6 +68,26 @@ async function reviewerAction(req, db, source, input) {
   return input.action === "revoke" ? result : { job: publicJob(result, userId) };
 }
 
+async function processJob(db, source, rpc, args, job) {
+  if (job.status === "COMPLETED") {
+    const receipt = checked(await db.from("iw29_imports").select(RECEIPT).eq("id", job.receipt_id).single());
+    return { job, receipt };
+  }
+  if (job.status !== "XLSX_READY" || !job.upload_id || !job.requester_id) {
+    throw new HttpError(409, "Unggahan IW29 belum didaftarkan untuk pekerjaan ini.");
+  }
+  let receipt;
+  try {
+    receipt = await processUpload(db, source, job.requester_id, job.upload_id);
+  } catch (error) {
+    if (!(error instanceof InvalidWorkbook)) throw error;
+    job = await rpc("finish", { ...args, result: "invalid_xlsx" });
+    return { job, message: error.message };
+  }
+  job = await rpc("finalize", args);
+  return { job, receipt };
+}
+
 async function deviceAction(db, source, input, token, storageOrigin) {
   const device = checked(await db.from("iw29_devices").select("id").eq("source", source)
     .eq("token_hash", hash(token)).is("revoked_at", null).maybeSingle());
@@ -95,29 +115,22 @@ async function deviceAction(db, source, input, token, storageOrigin) {
     const meta = reportMetadata(input.name);
     const job = await rpc("prepare", { ...args, name: input.name, size: input.size, date: meta.selected });
     if (job.status !== "XLSX_READY" || !job.upload_id) return { job };
-    const upload = await signedUpload(db, job.upload_id);
-    return { job, upload: { url: upload.url } };
-  }
-  if (input.action === "process") {
-    let job = await rpc("read", args);
-    if (job.status === "COMPLETED") {
-      const receipt = checked(await db.from("iw29_imports").select(RECEIPT).eq("id", job.receipt_id).single());
-      return { job, receipt };
-    }
-    if (job.status !== "XLSX_READY" || !job.upload_id || !job.requester_id) {
-      throw new HttpError(409, "Unggahan IW29 belum didaftarkan untuk pekerjaan ini.");
-    }
-    let receipt;
     try {
-      receipt = await processUpload(db, source, job.requester_id, job.upload_id);
+      const upload = await signedUpload(db, job.upload_id);
+      return { job, upload: { url: upload.url } };
     } catch (error) {
-      if (!(error instanceof InvalidWorkbook)) throw error;
-      job = await rpc("finish", { ...args, result: "invalid_xlsx" });
-      return { job, message: error.message };
+      if (!["KeyAlreadyExists", "ResourceAlreadyExists", "already_exists"].includes(error.code)) throw error;
+      try {
+        return await processJob(db, source, rpc, args, job);
+      } catch (processError) {
+        if (processError instanceof HttpError && processError.status === 409) {
+          throw new HttpError(503, "XLSX tersimpan belum bisa diproses. Silakan coba lagi.");
+        }
+        throw processError;
+      }
     }
-    job = await rpc("finalize", args);
-    return { job, receipt };
   }
+  if (input.action === "process") return processJob(db, source, rpc, args, await rpc("read", args));
   throw new HttpError(400, "Aksi Pendamping tidak dikenal.");
 }
 

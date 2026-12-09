@@ -99,6 +99,7 @@ export async function processUpload(db, source, userId, uploadId) {
     const receipt = checked(await db.from("iw29_imports").select(RECEIPT).eq("id", upload.import_id).single());
     return displayReceipt({ ...receipt, already: true });
   }
+  const meta = reportMetadata(upload.file_name);
   const path = upload.id + ".xlsx";
   const storage = db.storage.from(BUCKET);
   const download = await storage.download(path);
