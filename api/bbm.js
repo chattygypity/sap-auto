@@ -13,6 +13,306 @@ function nextMonthStart(month) {
   return m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, "0")}-01`;
 }
 
+function shiftDay(day, delta) {
+  const dt = new Date(day + "T00:00:00Z");
+  dt.setUTCDate(dt.getUTCDate() + delta);
+  return dt.toISOString().slice(0, 10);
+}
+
+function daysInMonth(month) {
+  const [y, m] = month.split("-").map(Number);
+  const count = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return Array.from({ length: count }, (_, i) => `${month}-${String(i + 1).padStart(2, "0")}`);
+}
+
+const round6 = (n) => Math.round((Number(n) || 0) * 1e6) / 1e6;
+
+async function fetchLaneRowsInRange(db, source, lane, start, end, filters, columns) {
+  if (typeof db?.from !== "function") return [];
+  const applyFilters = (q) => {
+    if (filters.dept) q = q.eq("dept", filters.dept);
+    if (filters.fuel) q = q.eq("fuel", filters.fuel);
+    if (filters.category) q = q.eq("category", filters.category);
+    return q;
+  };
+  let rows = [];
+  if (lane === "sheets" || lane === "combined") {
+    const current = checked(await db.from("bbm_sheet_current").select("sync_id").eq("source", source).maybeSingle());
+    if (current?.sync_id) {
+      rows = await fetchPagedRows(() => applyFilters(
+        db.from("bbm_sheet_rows")
+          .select(columns.sheets)
+          .eq("sync_id", current.sync_id)
+          .gte("day", start)
+          .lt("day", end)
+          .order("day", { ascending: false })
+          .order("sheet_row", { ascending: false })
+      ));
+    }
+  }
+  if (lane === "pilot" || lane === "combined") {
+    const pilotRows = await fetchPagedRows(() => applyFilters(
+      db.from("bbm_realizations")
+        .select(columns.pilot)
+        .eq("source", source)
+        .gte("day", start)
+        .lt("day", end)
+        .order("day", { ascending: false })
+        .order("id", { ascending: false })
+    ));
+    if (lane === "pilot") rows = pilotRows;
+    else {
+      const seenNotif = new Set(rows.map((r) => r.notif).filter(Boolean));
+      const seenOrder = new Set(rows.map((r) => r.sap_order).filter(Boolean));
+      for (const r of pilotRows) {
+        if (seenNotif.has(r.notif) || (r.sap_order && seenOrder.has(r.sap_order))) continue;
+        rows.push(r);
+      }
+    }
+  }
+  return rows;
+}
+
+export function buildDailyReportPayload(allRows, day, baseMeta = {}) {
+  const month = day.slice(0, 7);
+  const yearStart = day.slice(0, 4) + "-01-01";
+  const monthStart = month + "-01";
+  const nextMonth = nextMonthStart(month);
+  const prevDay = shiftDay(day, -1);
+
+  const dayRows = [];
+  const prevDayRows = [];
+  const monthRows = [];
+  const ytdRows = [];
+
+  for (const row of allRows) {
+    const d = String(row.day ?? "").slice(0, 10);
+    if (!d) continue;
+    if (d === day) dayRows.push(row);
+    if (d === prevDay) prevDayRows.push(row);
+    if (d >= monthStart && d < nextMonth) monthRows.push(row);
+    if (d >= yearStart && d <= day) ytdRows.push(row);
+  }
+
+  const sumTotals = (list) => {
+    let liters = 0;
+    let cost = 0;
+    for (const r of list) {
+      liters += Number(r.liters) || 0;
+      cost += Number(r.cost) || 0;
+    }
+    return { count: list.length, liters: round6(liters), cost: Math.round(cost) };
+  };
+
+  const summary = sumTotals(dayRows);
+  const prevSummary = sumTotals(prevDayRows);
+  const monthSummary = sumTotals(monthRows);
+
+  // Daily trend for every day of the month
+  const byDay = new Map();
+  for (const r of monthRows) {
+    const d = String(r.day).slice(0, 10);
+    let entry = byDay.get(d);
+    if (!entry) {
+      entry = { day: d, count: 0, liters: 0, cost: 0, pertamax: 0, dexlite: 0, other: 0 };
+      byDay.set(d, entry);
+    }
+    const liters = Number(r.liters) || 0;
+    const cost = Number(r.cost) || 0;
+    const fuelLower = String(r.fuel ?? "").trim().toLowerCase();
+    entry.count += 1;
+    entry.liters += liters;
+    entry.cost += cost;
+    if (fuelLower === "pertamax") entry.pertamax += liters;
+    else if (fuelLower === "dexlite") entry.dexlite += liters;
+    else entry.other += liters;
+  }
+
+  const allDays = daysInMonth(month);
+  let prevLiters = prevDay < monthStart ? prevSummary.liters : 0;
+  const dailyTrend = allDays.map((d) => {
+    const entry = byDay.get(d) ?? { day: d, count: 0, liters: 0, cost: 0, pertamax: 0, dexlite: 0, other: 0 };
+    const liters = round6(entry.liters);
+    const dod = entry.count > 0 && prevLiters > 0 ? liters / prevLiters - 1 : null;
+    prevLiters = liters;
+    return {
+      day: d,
+      count: entry.count,
+      liters,
+      cost: Math.round(entry.cost),
+      pertamax: round6(entry.pertamax),
+      dexlite: round6(entry.dexlite),
+      other: round6(entry.other),
+      dod
+    };
+  });
+
+  // Departments for selected day
+  const deptMap = new Map();
+  for (const r of dayRows) {
+    const name = (r.dept ?? "").trim();
+    if (!name) continue;
+    let entry = deptMap.get(name);
+    if (!entry) {
+      entry = { name, count: 0, liters: 0, cost: 0, dinas: 0, pribadi: 0, pertamax: 0, dexlite: 0 };
+      deptMap.set(name, entry);
+    }
+    const liters = Number(r.liters) || 0;
+    const fuelLower = String(r.fuel ?? "").trim().toLowerCase();
+    entry.count += 1;
+    entry.liters += liters;
+    entry.cost += Number(r.cost) || 0;
+    if (r.category === "Dinas") entry.dinas += liters;
+    else if (r.category === "Pribadi") entry.pribadi += liters;
+    if (fuelLower === "pertamax") entry.pertamax += liters;
+    else if (fuelLower === "dexlite") entry.dexlite += liters;
+  }
+  const departments = Array.from(deptMap.values())
+    .map((d) => ({
+      name: d.name,
+      count: d.count,
+      liters: round6(d.liters),
+      cost: Math.round(d.cost),
+      dinas: round6(d.dinas),
+      pribadi: round6(d.pribadi),
+      pertamax: round6(d.pertamax),
+      dexlite: round6(d.dexlite)
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  // Departments YTD (1 Jan through selected day)
+  const ytdDeptMap = new Map();
+  for (const r of ytdRows) {
+    const name = (r.dept ?? "").trim();
+    if (!name) continue;
+    let entry = ytdDeptMap.get(name);
+    if (!entry) {
+      entry = { name, count: 0, liters: 0, cost: 0 };
+      ytdDeptMap.set(name, entry);
+    }
+    entry.count += 1;
+    entry.liters += Number(r.liters) || 0;
+    entry.cost += Number(r.cost) || 0;
+  }
+  const departmentsYtd = Array.from(ytdDeptMap.values())
+    .map((d) => ({ name: d.name, count: d.count, liters: round6(d.liters), cost: Math.round(d.cost) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  // Units (selected day vs previous day + TOTAL PERIODE)
+  const unitMap = new Map();
+  const touchUnit = (name) => {
+    let u = unitMap.get(name);
+    if (!u) {
+      u = { name, liters: 0, cost: 0, last_liters: 0, last_cost: 0, hasPrev: false };
+      unitMap.set(name, u);
+    }
+    return u;
+  };
+  for (const r of dayRows) {
+    const name = (r.unit ?? "").trim();
+    if (!name) continue;
+    const u = touchUnit(name);
+    u.liters += Number(r.liters) || 0;
+    u.cost += Number(r.cost) || 0;
+  }
+  for (const r of prevDayRows) {
+    const name = (r.unit ?? "").trim();
+    if (!name) continue;
+    const u = touchUnit(name);
+    u.last_liters += Number(r.liters) || 0;
+    u.last_cost += Number(r.cost) || 0;
+    u.hasPrev = true;
+  }
+  const units = Array.from(unitMap.values())
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((u) => ({
+      name: u.name,
+      liters: round6(u.liters),
+      cost: Math.round(u.cost),
+      last_liters: u.hasPrev ? round6(u.last_liters) : null,
+      last_cost: u.hasPrev ? Math.round(u.last_cost) : null,
+      mom_delta: u.hasPrev ? round6(u.liters - u.last_liters) : null,
+      mom: u.hasPrev && u.last_liters > 0 ? u.liters / u.last_liters - 1 : null,
+      year_liters: null,
+      year_cost: null,
+      yoy: null
+    }));
+  units.push({
+    name: "TOTAL PERIODE",
+    liters: summary.liters,
+    cost: summary.cost,
+    last_liters: prevSummary.count > 0 ? prevSummary.liters : null,
+    last_cost: prevSummary.count > 0 ? prevSummary.cost : null,
+    mom_delta: prevSummary.count > 0 ? round6(summary.liters - prevSummary.liters) : null,
+    mom: prevSummary.liters > 0 ? summary.liters / prevSummary.liters - 1 : null,
+    year_liters: null,
+    year_cost: null,
+    yoy: null
+  });
+
+  // Top vehicles for selected day
+  const vehMap = new Map();
+  for (const r of dayRows) {
+    const plate = (r.plate ?? "").trim() || "Tanpa kendaraan";
+    let v = vehMap.get(plate);
+    if (!v) {
+      v = { plate, count: 0, liters: 0, cost: 0, fuels: new Map(), dept: r.dept || "", unit: r.unit || "" };
+      vehMap.set(plate, v);
+    }
+    const liters = Number(r.liters) || 0;
+    v.count += 1;
+    v.liters += liters;
+    v.cost += Number(r.cost) || 0;
+    if (r.fuel) v.fuels.set(r.fuel, (v.fuels.get(r.fuel) ?? 0) + liters);
+    if (!v.dept && r.dept) v.dept = r.dept;
+    if (!v.unit && r.unit) v.unit = r.unit;
+  }
+  const vehicles = Array.from(vehMap.values())
+    .map(({ fuels, liters, cost, ...rest }) => {
+      let primaryFuel = "";
+      let maxFuel = -1;
+      for (const [f, q] of fuels.entries()) {
+        if (q > maxFuel) { maxFuel = q; primaryFuel = f; }
+      }
+      return { ...rest, liters: round6(liters), cost: Math.round(cost), primaryFuel };
+    })
+    .sort((a, b) => b.cost - a.cost || b.liters - a.liters || a.plate.localeCompare(b.plate));
+
+  const activeDays = byDay.size;
+  const rows = dayRows.slice(0, 200).map((r) => ({
+    id: r.id ?? r.legacy_id ?? `${r.day}-${r.notif}`,
+    day: String(r.day).slice(0, 10),
+    notif: r.notif ?? "",
+    sap_order: r.sap_order ?? "",
+    unit: r.unit ?? "",
+    dept: r.dept ?? "",
+    category: r.category ?? "",
+    fuel: r.fuel ?? "",
+    liters: round6(r.liters),
+    cost: Math.round(Number(r.cost) || 0),
+    plate: r.plate ?? "",
+    status: r.status ?? r.origin ?? "",
+    sap_status: r.sap_status ?? ""
+  }));
+
+  return {
+    ...baseMeta,
+    day,
+    month,
+    previousDay: prevDay,
+    summary,
+    monthSummary,
+    activeDaysInMonth: activeDays,
+    dailyTrend,
+    departments,
+    departmentsYtd,
+    units,
+    vehicles,
+    rows,
+    more: dayRows.length > rows.length
+  };
+}
+
 async function aggregateTopVehicles(db, source, lane, month, filters) {
   if (typeof db?.from !== "function") return [];
   const start = month + "-01";
@@ -210,9 +510,13 @@ export async function getReport(req, res, db, source, role, userId, workflowAdmi
   }
   if (view !== "report") throw new HttpError(400, "Tampilan BBM tidak dikenal.");
   const lane = search.get("lane") ?? "sheets";
-  const month = search.get("month") ?? DAY_WITA.format(new Date()).slice(0, 7);
+  const rawDay = (search.get("day") ?? "").trim();
+  const month = rawDay ? rawDay.slice(0, 7) : (search.get("month") ?? DAY_WITA.format(new Date()).slice(0, 7));
   const page = search.get("page") ?? "0";
-  if (!["combined", "sheets", "pilot"].includes(lane) || !MONTH.test(month) || !/^\d{1,5}$/.test(page)) {
+  if (!["combined", "sheets", "pilot"].includes(lane)
+    || (rawDay && !validDay(rawDay))
+    || !MONTH.test(month)
+    || !/^\d{1,5}$/.test(page)) {
     throw new HttpError(400, "Periode, sumber, atau halaman laporan tidak valid.");
   }
   const csv = search.get("format") === "csv";
@@ -223,9 +527,27 @@ export async function getReport(req, res, db, source, role, userId, workflowAdmi
   }));
   const params = { p_source: source, p_month: month + "-01",
     p_dept: filters.dept, p_fuel: filters.fuel, p_category: filters.category,
-    p_offset: csv ? 0 : +page * PAGE, p_limit: csv ? CSV_LIMIT : PAGE };
+    p_offset: csv ? 0 : +page * PAGE, p_limit: csv ? CSV_LIMIT : (rawDay ? 1 : PAGE) };
   const result = checked(lane === "pilot" && !csv
     ? await db.rpc("bbm_pilot_report", params) : await db.rpc("bbm_report", { ...params, p_lane: lane }));
+  if (rawDay && !csv) {
+    const yearStart = rawDay.slice(0, 4) + "-01-01";
+    const prevDay = shiftDay(rawDay, -1);
+    const rangeStart = prevDay < yearStart ? prevDay : yearStart;
+    const rangeEnd = nextMonthStart(month);
+    const allRows = await fetchLaneRowsInRange(db, source, lane, rangeStart, rangeEnd, filters, {
+      sheets: "legacy_id,sheet_row,day,notif,sap_order,unit,dept,category,fuel,liters,cost,plate,sap_status,origin",
+      pilot: "id,day,notif,sap_order,unit,dept,category,fuel,liters,cost,plate,sap_status,origin,status"
+    });
+    return res.status(200).json(buildDailyReportPayload(allRows, rawDay, {
+      capturedAt: result.capturedAt ?? null,
+      overlap: result.overlap ?? 0,
+      trend: result.trend ?? [],
+      departmentsAvailable: result.departmentsAvailable ?? [],
+      fuelsAvailable: result.fuelsAvailable ?? [],
+      categoriesAvailable: result.categoriesAvailable ?? []
+    }));
+  }
   if (csv) {
     if (result.summary.count > CSV_LIMIT) throw new HttpError(422, "Gunakan filter lebih sempit untuk ekspor hingga 5.000 transaksi.");
     const lines = [columns.map(([, title]) => csvCell(title)).join(","),

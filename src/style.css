@@ -1535,6 +1535,33 @@ body:has(.bbm-operation[open]), body:has(.fiori-messagebox[open]) { overflow: hi
 .dash-drill-link { margin-inline-start: auto; }
 
 /* Legend & Swatches */
+.dash-filter-title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem 1rem;
+}
+.dash-daily-svg { min-width: 34rem; }
+.chart-daylabel { font-size: 10px; }
+.chart-hit-bg.is-selected-day {
+  fill: rgba(0, 112, 242, .14);
+  stroke: var(--sap-selected-border);
+  stroke-width: 1;
+}
+.dash-jump-day {
+  margin-inline-start: auto;
+  min-height: 1.75rem;
+  padding: .125rem .5rem;
+  font-size: .75rem;
+}
+.dash-daily-rows-card { overflow: hidden; }
+.dash-daily-table-scroll {
+  max-height: 26rem;
+  border: 1px solid var(--sap-border);
+  border-radius: var(--radius-control);
+}
+.dash-daily-table { min-width: 46rem; }
+
 .dash-legend {
   display: flex;
   flex-wrap: wrap;

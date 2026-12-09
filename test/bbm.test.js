@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
-import { getReport } from "../api/bbm.js";
+import { buildDailyReportPayload, getReport } from "../api/bbm.js";
 
 const dir = new URL("../supabase/migrations/", import.meta.url);
 const source = "fixture";
@@ -128,4 +128,32 @@ test("salinan lengkap, laporan historis, penyaluran pilot, dan pelengkapan SAP",
     await assert.rejects(db.query("select * from public.bbm_realizations"), /permission denied/);
     await assert.rejects(db.query("select public.bbm_report(null,null,null,null,null,null,null,null)"), /permission denied/);
   } finally { await db.close(); }
+});
+
+test("laporan harian menghitung tren harian sebulan, DoD, realisasi tanggal & s.d. tanggal, dan kendaraan", () => {
+  const sample = [
+    { id: "r1", day: "2026-03-10", notif: "100001", unit: "Sarana", dept: "Operasi", category: "Dinas", fuel: "Pertamax", liters: 20, cost: 260000, plate: "DD 10 AA", status: "DISETUJUI" },
+    { id: "r2", day: "2026-12-07", notif: "100002", unit: "Sarana", dept: "Operasi", category: "Dinas", fuel: "Pertamax", liters: 10, cost: 130000, plate: "DD 10 AA", status: "DISETUJUI" },
+    { id: "r3", day: "2026-12-08", notif: "100003", unit: "Sarana", dept: "Operasi", category: "Dinas", fuel: "Pertamax", liters: 15, cost: 195000, plate: "DD 10 AA", status: "DISETUJUI" },
+    { id: "r4", day: "2026-12-08", notif: "100004", unit: "Gardu", dept: "Pemeliharaan", category: "Pribadi", fuel: "Dexlite", liters: 5, cost: 70000, plate: "DD 20 BB", status: "TERCATAT" },
+    { id: "r5", day: "2026-12-09", notif: "100005", unit: "Gardu", dept: "Pemeliharaan", category: "Dinas", fuel: "Dexlite", liters: 30, cost: 420000, plate: "DD 20 BB", status: "TERCATAT" }
+  ];
+  const daily = buildDailyReportPayload(sample, "2026-12-08");
+  assert.equal(daily.day, "2026-12-08");
+  assert.equal(daily.month, "2026-12");
+  assert.deepEqual(daily.summary, { count: 2, liters: 20, cost: 265000 });
+  assert.equal(daily.dailyTrend.length, 31);
+  assert.equal(daily.dailyTrend[7].day, "2026-12-08");
+  assert.equal(daily.dailyTrend[7].liters, 20);
+  assert.equal(daily.dailyTrend[7].pertamax, 15);
+  assert.equal(daily.dailyTrend[7].dexlite, 5);
+  assert.equal(daily.dailyTrend[7].dod, 1);
+  assert.equal(daily.dailyTrend[8].liters, 30);
+  // YTD through Dec 8 excludes Dec 9 (r5) and includes Mar 10 + Dec 7 + Dec 8
+  assert.deepEqual(daily.departmentsYtd, [
+    { name: "Operasi", count: 3, liters: 45, cost: 585000 },
+    { name: "Pemeliharaan", count: 1, liters: 5, cost: 70000 }
+  ]);
+  assert.equal(daily.vehicles[0].plate, "DD 10 AA");
+  assert.equal(daily.rows.length, 2);
 });
