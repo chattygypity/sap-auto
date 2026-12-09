@@ -1468,12 +1468,46 @@ body:has(.bbm-operation[open]), body:has(.fiori-messagebox[open]) { overflow: hi
   gap: 1rem;
   align-items: stretch;
 }
-.dash-top-row {
+.dash-top-row,
+.dash-realization-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1rem;
-  align-items: start;
+  align-items: stretch;
 }
+.dash-top-row { align-items: start; }
+
+/* Horizontal Realization Bar Charts (Bulan & s.d. Bulan) */
+.dash-hbar-svg {
+  display: block;
+  width: 100%;
+  min-width: 28rem;
+  height: auto;
+}
+.hbar-row-group { cursor: pointer; outline: none; }
+.hbar-hit-bg { fill: transparent; transition: fill var(--dur-fast) var(--ease-fiori); }
+.hbar-row-group:hover .hbar-hit-bg,
+.hbar-row-group.is-active .hbar-hit-bg { fill: var(--sap-selected-bg); }
+.hbar-row-group:focus-visible .hbar-hit-bg { fill: var(--sap-selected-bg); stroke: var(--sap-focus); stroke-width: 1.5; }
+.hbar-ylabel {
+  fill: var(--sap-text-primary);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-family: var(--font-sans);
+}
+.hbar-row-group.is-active .hbar-ylabel { fill: var(--sap-brand-hover); }
+.hbar-fill.is-month { fill: #0070f2; transition: opacity var(--dur-fast) var(--ease-fiori); }
+.hbar-fill.is-ytd { fill: #0e8a7a; transition: opacity var(--dur-fast) var(--ease-fiori); }
+.hbar-row-group.is-active .hbar-fill { opacity: .88; }
+.hbar-val {
+  fill: var(--sap-text-primary);
+  font-size: 11px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.hbar-val.is-inside { fill: #ffffff; }
+.hbar-val.is-zero { fill: var(--sap-text-secondary); font-weight: 400; }
 .dash-card {
   display: flex;
   flex-direction: column;
@@ -1700,7 +1734,7 @@ button.dash-rank-row.is-clickable:hover {
 }
 
 @media (max-width: 60rem) {
-  .dash-top-row, .dash-vehicle-grid { grid-template-columns: minmax(0, 1fr); }
+  .dash-top-row, .dash-realization-row, .dash-vehicle-grid { grid-template-columns: minmax(0, 1fr); }
   .detail-column { display: none; }
   .has-detail .iw29-content { display: block; }
   .has-detail .iw29-report, .has-detail .pipeline-stages { display: none; }

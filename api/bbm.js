@@ -70,6 +70,82 @@ async function aggregateTopVehicles(db, source, lane, month, filters) {
     })
     .sort((a, b) => b.cost - a.cost || b.liters - a.liters || a.plate.localeCompare(b.plate));
 }
+async function fetchPagedRows(buildQuery) {
+  const pageSize = 1000;
+  const all = [];
+  for (let offset = 0; offset < 25000; offset += pageSize) {
+    const batch = checked(await buildQuery().range(offset, offset + pageSize - 1)) ?? [];
+    all.push(...batch);
+    if (batch.length < pageSize) break;
+  }
+  return all;
+}
+
+async function aggregateDepartmentsYtd(db, source, lane, month, filters) {
+  if (typeof db?.from !== "function") return [];
+  const start = month.slice(0, 4) + "-01-01";
+  const end = nextMonthStart(month);
+  let rows = [];
+  const applyFilters = (q) => {
+    if (filters.dept) q = q.eq("dept", filters.dept);
+    if (filters.fuel) q = q.eq("fuel", filters.fuel);
+    if (filters.category) q = q.eq("category", filters.category);
+    return q;
+  };
+  if (lane === "sheets" || lane === "combined") {
+    const current = checked(await db.from("bbm_sheet_current").select("sync_id").eq("source", source).maybeSingle());
+    if (current?.sync_id) {
+      rows = await fetchPagedRows(() => applyFilters(
+        db.from("bbm_sheet_rows")
+          .select("dept,liters,cost,notif,sap_order")
+          .eq("sync_id", current.sync_id)
+          .gte("day", start)
+          .lt("day", end)
+          .order("sheet_row", { ascending: true })
+      ));
+    }
+  }
+  if (lane === "pilot" || lane === "combined") {
+    const pilotRows = await fetchPagedRows(() => applyFilters(
+      db.from("bbm_realizations")
+        .select("dept,liters,cost,notif,sap_order")
+        .eq("source", source)
+        .gte("day", start)
+        .lt("day", end)
+        .order("day", { ascending: true })
+    ));
+    if (lane === "pilot") rows = pilotRows;
+    else {
+      const seenNotif = new Set(rows.map((r) => r.notif).filter(Boolean));
+      const seenOrder = new Set(rows.map((r) => r.sap_order).filter(Boolean));
+      for (const r of pilotRows) {
+        if (seenNotif.has(r.notif) || (r.sap_order && seenOrder.has(r.sap_order))) continue;
+        rows.push(r);
+      }
+    }
+  }
+  const map = new Map();
+  for (const row of rows) {
+    const name = (row.dept ?? "").trim();
+    if (!name) continue;
+    let entry = map.get(name);
+    if (!entry) {
+      entry = { name, count: 0, liters: 0, cost: 0 };
+      map.set(name, entry);
+    }
+    entry.count += 1;
+    entry.liters += Number(row.liters) || 0;
+    entry.cost += Number(row.cost) || 0;
+  }
+  return Array.from(map.values())
+    .map(({ liters, cost, ...rest }) => ({
+      ...rest,
+      liters: Math.round(liters * 1e6) / 1e6,
+      cost: Math.round(cost)
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
 const columns = [
   ["day", "Tanggal"], ["notif", "No Notif"], ["sap_order", "No Order"], ["unit", "Unit Kerja"],
   ["dept", "Departemen"], ["category", "Kategori"], ["fuel", "Jenis BBM"], ["liters", "Liter"],
@@ -159,10 +235,21 @@ export async function getReport(req, res, db, source, role, userId, workflowAdmi
     res.setHeader("Content-Disposition", 'attachment; filename="bbm-' + lane + '-' + month + '.csv"');
     return res.status(200).send("\uFEFF" + lines.join("\r\n"));
   }
-  const vehicles = search.get("include") === "vehicles"
+  const include = search.get("include") ?? "";
+  const wantsDashboard = include === "vehicles" || include === "dashboard";
+  const vehicles = wantsDashboard
     ? (lane === "combined" ? result.vehicles ?? [] : await aggregateTopVehicles(db, source, lane, month, filters))
     : undefined;
-  return res.status(200).json({ ...result, ...(vehicles && { vehicles }), month, more: (+page + 1) * PAGE < result.summary.count });
+  const departmentsYtd = wantsDashboard
+    ? (Array.isArray(result.departmentsYtd) ? result.departmentsYtd : await aggregateDepartmentsYtd(db, source, lane, month, filters))
+    : result.departmentsYtd;
+  return res.status(200).json({
+    ...result,
+    ...(vehicles && { vehicles }),
+    ...(departmentsYtd !== undefined && { departmentsYtd }),
+    month,
+    more: (+page + 1) * PAGE < result.summary.count
+  });
 }
 
 function postValues(input) {

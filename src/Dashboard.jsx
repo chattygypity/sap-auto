@@ -383,6 +383,181 @@ function CompositionCard({ departments, totalLiters, month }) {
   </section>;
 }
 
+function niceAxisMax(rawMax, steps = 4) {
+  const safe = Math.max(Number(rawMax) || 0, 1);
+  const rough = safe / steps;
+  const pow = 10 ** Math.floor(Math.log10(rough));
+  const norm = rough / pow;
+  const step = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
+  return { step: step * pow, max: step * pow * steps };
+}
+
+function truncateLabel(text, maxChars = 24) {
+  const value = String(text ?? "");
+  return value.length > maxChars ? value.slice(0, maxChars - 1).trimEnd() + "…" : value;
+}
+
+function HorizontalRealizationChart({
+  title,
+  subtitle,
+  rows,
+  metric,
+  toneClass,
+  hoveredDept,
+  onHoverDept,
+  onDrillDept,
+  headerAction
+}) {
+  const width = 560;
+  const labelW = 176;
+  const rightPad = 24;
+  const topPad = 10;
+  const bottomPad = 28;
+  const rowH = 30;
+  const barH = 18;
+  const innerW = width - labelW - rightPad;
+  const height = topPad + Math.max(rows.length, 1) * rowH + bottomPad;
+
+  const rawMax = Math.max(...rows.map((r) => Number(r[metric]) || 0), 1);
+  const { step, max } = niceAxisMax(rawMax, 4);
+  const ticks = [0, 1, 2, 3, 4].map((i) => i * step);
+  const xOf = (val) => labelW + (Math.max(0, val) / max) * innerW;
+
+  return <section className="panel dash-card dash-realization-card" aria-label={title}>
+    <div className="dash-card-head">
+      <div>
+        <h2>{title}</h2>
+        <p className="dash-card-sub">{subtitle}</p>
+      </div>
+      {headerAction}
+    </div>
+
+    {!rows.length ? <p className="empty">Belum ada data realisasi departemen pada periode ini.</p> : (
+      <div className="dash-chart-scroll">
+        <svg className="dash-hbar-svg" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={title}>
+          {ticks.map((tick) => {
+            const x = xOf(tick);
+            return <g key={tick}>
+              <line x1={x} x2={x} y1={topPad} y2={height - bottomPad}
+                className={tick === 0 ? "chart-axis" : "chart-grid"} />
+              <text x={x} y={height - 8} textAnchor="middle" className="chart-tick">
+                {tick === 0 ? "0" : (metric === "liters" ? idr.format(tick) : compactCurrency(tick))}
+              </text>
+            </g>;
+          })}
+
+          {rows.map((row, idx) => {
+            const val = Number(row[metric]) || 0;
+            const y = topPad + idx * rowH;
+            const barY = y + (rowH - barH) / 2;
+            const barW = val > 0 ? Math.max(3, (val / max) * innerW) : 0;
+            const ratio = val / max;
+            const labelInside = ratio > 0.72;
+            const isHovered = hoveredDept === row.name;
+            const formattedVal = val > 0
+              ? (metric === "liters" ? litersFmt.format(val) : compactCurrency(val))
+              : "—";
+
+            return <g key={row.name}
+              className={"hbar-row-group" + (isHovered ? " is-active" : "")}
+              tabIndex={0}
+              role="button"
+              aria-label={`${row.name}: ${metric === "liters" ? litersFmt.format(val) + " liter" : "Rp " + idr.format(val)}`}
+              onMouseEnter={() => onHoverDept(row.name)}
+              onMouseLeave={() => onHoverDept(null)}
+              onFocus={() => onHoverDept(row.name)}
+              onBlur={() => onHoverDept(null)}
+              onClick={() => onDrillDept(row.name)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  onDrillDept(row.name);
+                }
+              }}>
+              <title>{`${row.name}: ${litersFmt.format(row.liters)} L · Rp ${idr.format(row.cost)} (${idr.format(row.count)} transaksi)`}</title>
+              <rect x={0} y={y + 1} width={width} height={rowH - 2} rx="5" className="hbar-hit-bg" />
+              <text x={labelW - 10} y={y + rowH / 2 + 4} textAnchor="end" className="hbar-ylabel">
+                {truncateLabel(row.name, 25)}
+              </text>
+              {barW > 0 && <rect x={labelW} y={barY} width={barW} height={barH} rx="4" className={`hbar-fill ${toneClass}`} />}
+              <text
+                x={val === 0 ? labelW + 8 : labelInside ? labelW + barW - 7 : labelW + barW + 7}
+                y={y + rowH / 2 + 4}
+                textAnchor={labelInside ? "end" : "start"}
+                className={"hbar-val" + (labelInside ? " is-inside" : val === 0 ? " is-zero" : "")}
+              >
+                {formattedVal}
+              </text>
+            </g>;
+          })}
+        </svg>
+      </div>
+    )}
+  </section>;
+}
+
+function RealizationComparisonSection({ departments, departmentsYtd, month, onDrillDept }) {
+  const [metric, setMetric] = useState("liters");
+  const [hoveredDept, setHoveredDept] = useState(null);
+
+  const { monthRows, ytdRows, monthTotal, ytdTotal } = useMemo(() => {
+    const monthMap = new Map(departments.map((d) => [d.name, d]));
+    const ytdSource = Array.isArray(departmentsYtd) && departmentsYtd.length ? departmentsYtd : departments;
+    const ytdMap = new Map(ytdSource.map((d) => [d.name, d]));
+    const names = [...new Set([...monthMap.keys(), ...ytdMap.keys()])];
+
+    const combined = names.map((name) => {
+      const m = monthMap.get(name) ?? { name, count: 0, liters: 0, cost: 0 };
+      const y = ytdMap.get(name) ?? { name, count: m.count, liters: m.liters, cost: m.cost };
+      return { name, month: m, ytd: y };
+    });
+
+    combined.sort((a, b) =>
+      (Number(b.ytd[metric]) - Number(a.ytd[metric]))
+      || (Number(b.month[metric]) - Number(a.month[metric]))
+      || a.name.localeCompare(b.name)
+    );
+
+    const mRows = combined.map((c) => c.month);
+    const yRows = combined.map((c) => c.ytd);
+    const sumOf = (arr) => ({
+      liters: arr.reduce((s, r) => s + (Number(r.liters) || 0), 0),
+      cost: arr.reduce((s, r) => s + (Number(r.cost) || 0), 0)
+    });
+    return { monthRows: mRows, ytdRows: yRows, monthTotal: sumOf(mRows), ytdTotal: sumOf(yRows) };
+  }, [departments, departmentsYtd, metric]);
+
+  const periodLabel = monthName(month);
+  const metricSwitch = <div className="segmented-control" role="group" aria-label="Metrik grafik realisasi">
+    <button type="button" aria-pressed={metric === "liters"} onClick={() => setMetric("liters")}>Volume (L)</button>
+    <button type="button" aria-pressed={metric === "cost"} onClick={() => setMetric("cost")}>Biaya (Rp)</button>
+  </div>;
+
+  return <div className="dash-realization-row" aria-label="Perbandingan realisasi BBM bulanan dan akumulasi">
+    <HorizontalRealizationChart
+      title={`Realisasi BBM ${periodLabel}`}
+      subtitle={`Bulan ${periodLabel} · Total: ${metric === "liters" ? litersFmt.format(monthTotal.liters) + " L" : "Rp " + idr.format(monthTotal.cost)}`}
+      rows={monthRows}
+      metric={metric}
+      toneClass="is-month"
+      hoveredDept={hoveredDept}
+      onHoverDept={setHoveredDept}
+      onDrillDept={onDrillDept}
+      headerAction={metricSwitch}
+    />
+    <HorizontalRealizationChart
+      title={`Realisasi BBM s.d. ${periodLabel}`}
+      subtitle={`Januari s.d. ${periodLabel} · Total: ${metric === "liters" ? litersFmt.format(ytdTotal.liters) + " L" : "Rp " + idr.format(ytdTotal.cost)}`}
+      rows={ytdRows}
+      metric={metric}
+      toneClass="is-ytd"
+      hoveredDept={hoveredDept}
+      onHoverDept={setHoveredDept}
+      onDrillDept={onDrillDept}
+    />
+  </div>;
+}
+
 function TopDepartmentsCard({ departments, summary, month, onDrillDept, onOpenTable }) {
   const [sortBy, setSortBy] = useState("cost");
   const [expanded, setExpanded] = useState(false);
@@ -747,6 +922,13 @@ export default function DashboardPage({ session, ready, revision, onOpenBbm }) {
             <TrendChartCard trend={report.trend} selectedMonth={filters.month} />
             <CompositionCard departments={report.departments} totalLiters={report.summary.liters} month={filters.month} />
           </div>
+
+          <RealizationComparisonSection
+            departments={report.departments}
+            departmentsYtd={report.departmentsYtd}
+            month={filters.month}
+            onDrillDept={(deptName) => drillDown("departments", { dept: deptName })}
+          />
 
           <div className="dash-top-row">
             <TopDepartmentsCard

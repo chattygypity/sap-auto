@@ -52,6 +52,7 @@ test("salinan lengkap, laporan historis, penyaluran pilot, dan pelengkapan SAP",
     }
     const old = await report("sheets");
     assert.deepEqual(old.summary,{count:1,liters:10,cost:123450});
+    assert.deepEqual(old.departmentsYtd,[{name:"Operasi",count:2,liters:12.5,cost:148450}]);
     assert.equal(old.units[0].last_liters,2.5);
     assert.equal(old.units[0].year_liters,4);
     assert.equal(old.units[0].mom,3);
