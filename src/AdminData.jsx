@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { FioriIcon, MessageBox, MessageStrip, ObjectStatus } from "./FioriUI.jsx";
 import AdminReimport from "./AdminReimport.jsx";
 import AdminMasterData from "./AdminMasterData.jsx";
+import AdminPhotoRetention from "./AdminPhotoRetention.jsx";
 
 const entityLabels = { imports: "Batch IW29", trips: "Trip Odometer" };
 const tripStatuses = {
@@ -112,13 +113,15 @@ export default function AdminData({ session, supabase, onChange, onOpenExport, o
   const heading = useRef(null);
   const focusHeading = useRef(false);
   const token = session.access_token;
+  const requestPhotos = useCallback((params, signal, body) =>
+    requestAdminData(token, { kind: "photos", ...params }, signal, body), [token]);
   const archiveView = view === "archive";
   const query = new URLSearchParams(selected ? { kind, id: selected }
     : { kind, ...filters, page, ...(archiveView && { view: "archive" }) }).toString();
   const current = result?.query === query ? result : null;
 
   useEffect(() => {
-    if (view === "reimport" || view === "master") return;
+    if (view === "reimport" || view === "master" || view === "photos") return;
     const controller = new AbortController();
     requestAdminData(token, query, controller.signal).then(
       data => { if (!controller.signal.aborted) setResult({ query, data }); },
@@ -199,10 +202,12 @@ export default function AdminData({ session, supabase, onChange, onOpenExport, o
         <button type="button" aria-pressed={archiveView} onClick={() => changeView("archive")}>Arsip</button>
         <button type="button" aria-pressed={view === "reimport"} onClick={() => changeView("reimport")}>Impor ulang</button>
         <button type="button" aria-pressed={view === "master"} onClick={() => changeView("master")}>Master Data</button>
+        <button type="button" aria-pressed={view === "photos"} onClick={() => changeView("photos")}>Foto Odometer</button>
       </nav>
     </div>
     <div className="page-width workspace-body">
       {view === "master" ? <AdminMasterData token={token} onChange={onChange} />
+        : view === "photos" ? <AdminPhotoRetention request={requestPhotos} />
         : view === "reimport" ? <AdminReimport userId={session.user.id} supabase={supabase}
         request={body => requestAdminData(token, null, undefined, body)}
         onOpenExport={onOpenExport} onOpenReports={onOpenReports} /> : <>

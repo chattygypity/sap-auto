@@ -1,6 +1,7 @@
 import { authenticatedUser, checked, HttpError, respondError, serverContext, UUID } from "../server/iw29-http.js";
 import { adminSheetRefresh } from "../server/admin-sheet-refresh.js";
 import { adminMasterRequest } from "../server/admin-master-data.js";
+import { adminOdoRetentionRequest } from "../server/admin-odo-retention.js";
 
 const pageSize = 25;
 
@@ -20,6 +21,7 @@ export async function adminDataRequest(req, db, source) {
   const userId = await authenticatedUser(req, db, "Masuk untuk membuka Administrasi.");
   const params = new URL(req.url, "http://localhost").searchParams;
   if (params.get("kind") === "master") return adminMasterRequest(db, source, userId, req, params);
+  if (params.get("kind") === "photos") return adminOdoRetentionRequest(db, source, userId, req, params);
   if (req.method === "POST") {
     const { action, kind, id, requestId, reason, demo } = req.body ?? {};
     if (["sheetsPrepare", "sheetsPreview", "sheetsPublish"].includes(action)) {
