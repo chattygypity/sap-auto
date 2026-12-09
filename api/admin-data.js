@@ -1,5 +1,6 @@
 import { authenticatedUser, checked, HttpError, respondError, serverContext, UUID } from "../server/iw29-http.js";
 import { adminSheetRefresh } from "../server/admin-sheet-refresh.js";
+import { adminMasterRequest } from "../server/admin-master-data.js";
 
 const pageSize = 25;
 
@@ -17,6 +18,8 @@ function dateParam(params, name) {
 export async function adminDataRequest(req, db, source) {
   if (req.method !== "GET" && req.method !== "POST") throw new HttpError(405, "Metode tidak tersedia.");
   const userId = await authenticatedUser(req, db, "Masuk untuk membuka Administrasi.");
+  const params = new URL(req.url, "http://localhost").searchParams;
+  if (params.get("kind") === "master") return adminMasterRequest(db, source, userId, req, params);
   if (req.method === "POST") {
     const { action, kind, id, requestId, reason, demo } = req.body ?? {};
     if (["sheetsPrepare", "sheetsPreview", "sheetsPublish"].includes(action)) {
@@ -36,7 +39,6 @@ export async function adminDataRequest(req, db, source) {
     }));
   }
 
-  const params = new URL(req.url, "http://localhost").searchParams;
   const kind = params.get("kind");
   if (kind === null) {
     const membership = checked(await db.from("admin_data_members").select("user_id")
@@ -66,7 +68,13 @@ export default async function handler(req, res) {
   if (req.method !== "GET" && req.method !== "POST") res.setHeader("Allow", "GET, POST");
   try {
     const { db, source } = serverContext();
-    return res.status(200).json(await adminDataRequest(req, db, source));
+    const result = await adminDataRequest(req, db, source);
+    if (result.workbook) {
+      res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+      res.setHeader("Content-Disposition", 'attachment; filename="' + result.fileName + '"');
+      return res.status(200).send(result.workbook);
+    }
+    return res.status(200).json(result);
   } catch (error) {
     return respondError(res, error);
   }

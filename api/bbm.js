@@ -500,10 +500,10 @@ export async function getReport(req, res, db, source, role, userId, workflowAdmi
   }
   if (view === "master") {
     const current = checked(await db.from("bbm_sheet_current").select("sync_id").eq("source", source).maybeSingle());
-    const snapshot = current && checked(await db.from("bbm_sheet_sync")
-      .select("catalog,captured_at,report_month").eq("id", current.sync_id).single());
+    const snapshot = current && checked(await db.from("bbm_master_sheet_sync")
+      .select("catalog,captured_at,report_month").eq("source", source).eq("id", current.sync_id).single());
     const costCenter = (search.get("costCenter") ?? "").trim().replace(/\.0+$/, "").replace(/^0+(?=\d)/, "");
-    const unit = /^\d+$/.test(costCenter) && checked(await db.from("iw29_cost_centers")
+    const unit = /^\d+$/.test(costCenter) && checked(await db.rpc("master_cost_centers", { p_source: source })
       .select("unit,dept").eq("cost_center", costCenter).maybeSingle());
     const costCenterUnit = unit?.unit ?? null;
     return res.status(200).json({ ...snapshot, costCenterUnit, costCenterDept: unit?.dept ?? null, today: DAY_WITA.format(new Date()), role });

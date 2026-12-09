@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { FioriIcon, MessageBox, MessageStrip, ObjectStatus } from "./FioriUI.jsx";
 import AdminReimport from "./AdminReimport.jsx";
+import AdminMasterData from "./AdminMasterData.jsx";
 
 const entityLabels = { imports: "Batch IW29", trips: "Trip Odometer" };
 const tripStatuses = {
@@ -117,7 +118,7 @@ export default function AdminData({ session, supabase, onChange, onOpenExport, o
   const current = result?.query === query ? result : null;
 
   useEffect(() => {
-    if (view === "reimport") return;
+    if (view === "reimport" || view === "master") return;
     const controller = new AbortController();
     requestAdminData(token, query, controller.signal).then(
       data => { if (!controller.signal.aborted) setResult({ query, data }); },
@@ -197,10 +198,12 @@ export default function AdminData({ session, supabase, onChange, onOpenExport, o
         <button type="button" aria-pressed={view === "active"} onClick={() => changeView("active")}>Data aktif</button>
         <button type="button" aria-pressed={archiveView} onClick={() => changeView("archive")}>Arsip</button>
         <button type="button" aria-pressed={view === "reimport"} onClick={() => changeView("reimport")}>Impor ulang</button>
+        <button type="button" aria-pressed={view === "master"} onClick={() => changeView("master")}>Master Data</button>
       </nav>
     </div>
     <div className="page-width workspace-body">
-      {view === "reimport" ? <AdminReimport userId={session.user.id} supabase={supabase}
+      {view === "master" ? <AdminMasterData token={token} onChange={onChange} />
+        : view === "reimport" ? <AdminReimport userId={session.user.id} supabase={supabase}
         request={body => requestAdminData(token, null, undefined, body)}
         onOpenExport={onOpenExport} onOpenReports={onOpenReports} /> : <>
       {notice && <MessageStrip tone="positive">{notice}</MessageStrip>}
