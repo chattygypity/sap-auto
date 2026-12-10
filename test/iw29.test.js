@@ -68,7 +68,9 @@ test("impor dua periode, tanda terima retry, versi terbaru, dan akses database",
       "create schema auth; create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz,invited_at timestamptz,banned_until timestamptz,is_anonymous boolean default false); " +
       "create schema storage; create table storage.buckets(id text primary key, name text, public bool, file_size_limit int, allowed_mime_types text[]);"
     );
-    for (const migration of (await readdir(migrations)).filter(name => name.endsWith(".sql")).sort()) {
+    const files = (await readdir(migrations)).filter(name => name.endsWith(".sql")).sort();
+    const historical = files.find(name => name.endsWith("_iw29_historical_bbm_volume.sql"));
+    for (const migration of files.filter(name => name !== historical)) {
       await db.exec(await readFile(new URL(migration, migrations), "utf8"));
     }
     await db.query("insert into auth.users values ($1)", [user]);
@@ -165,6 +167,50 @@ test("impor dua periode, tanda terima retry, versi terbaru, dan akses database",
     assert.equal(replay.already, true);
     assert.equal(replay.reprocessed, undefined);
     assert.deepEqual((await totals("pilot")).summary, { count: 2, liters: 26.5, cost: 265000 });
+    const september = ["29.09.2026", "00009999", "000099999", "Permintaan kendaraan/BBM", "NOCO ORAS", "APPR",
+      "42", "01", "Operator", "BBM DEXLITE 35 LITER"];
+    const septemberFile = await xlsx([september]);
+    const septemberName = "IW29_20260929_20261210T132242_WITA_abcdefabcdee.xlsx";
+    const receipt = await commit(await prepare(septemberFile, septemberName), septemberFile, septemberName);
+    assert.deepEqual([receipt.counts.autoRecorded, receipt.counts.autoReview], [0, 1]);
+    await db.exec("reset role");
+    await db.exec(await readFile(new URL(historical, migrations), "utf8"));
+    await db.exec("set role service_role");
+
+    const historicalReport = async () => (await db.query(
+      "select public.bbm_pilot_report('iw29','2026-09-01','','','',0,50) as report")).rows[0].report;
+    const pending = await historicalReport();
+    assert.deepEqual(pending.summary, { count: 1, liters: 35, cost: 0, unpriced: 1 });
+    assert.equal(pending.rows[0].cost, null);
+    assert.equal((await db.query("select count(*)::int as n from public.iw29_bbm_review where reason like 'Tarif%'")).rows[0].n, 0);
+    const retry = await commit(await prepare(septemberFile, septemberName), septemberFile, septemberName);
+    assert.equal(retry.id, receipt.id);
+    assert.deepEqual([retry.counts.autoRecorded, retry.counts.autoReview], [1, 0]);
+    assert.deepEqual((await historicalReport()).summary, pending.summary);
+
+    const august = ["21.08.2026", "00009998", "000099998", "Permintaan BBM", "NOPR ORAS", "APPR",
+      "42", "01", "Operator", "BBM DEXLITE 18 LITER"];
+    const augustFile = await xlsx([august]);
+    const augustName = "IW29_20260821_20261210T140000_WITA_abcdefabcdee.xlsx";
+    assert.equal((await commit(await prepare(augustFile, augustName), augustFile, augustName)).counts.autoRecorded, 1);
+
+    async function publish(id, rates) {
+      await db.exec("reset role");
+      await db.query("insert into public.bbm_sheet_sync(id,source,workbook_hash,captured_at,expected_rows,catalog,report_month)" +
+        " values ($1,'iw29',$2,now(),0,$3,'2026-12-01')", [id, createHash("sha256").update(id).digest("hex"), { units: [], rates }]);
+      await db.query("update public.bbm_sheet_current set sync_id=$1 where source='iw29'", [id]);
+      await db.exec("set role service_role");
+    }
+    const tariff = (rate) => ({ fuel: "Dexlite", day: "2026-09-01", rate });
+    await publish("00000000-0000-4000-8000-000000000401", [tariff(12500), tariff(12600)]);
+    assert.deepEqual((await historicalReport()).summary, pending.summary);
+    await publish("00000000-0000-4000-8000-000000000402", [tariff(12500)]);
+    const priced = await historicalReport();
+    assert.deepEqual(priced.summary, { count: 1, liters: 35, cost: 437500 });
+    assert.equal(priced.rows[0].id, pending.rows[0].id);
+    assert.equal(priced.rows[0].cost, 437500);
+    assert.equal((await db.query("select cost from public.bbm_realizations where notif='00009998'")).rows[0].cost, null);
+    assert.equal((await totals("pilot")).summary.cost, 265000);
     await db.exec("reset role; set role authenticated");
     await assert.rejects(db.query("select * from public.iw29_candidates"), /permission denied/);
     await assert.rejects(db.query("select public.iw29_commit_import(null,null,null,null,null,null)"), /permission denied/);

@@ -96,11 +96,13 @@ export function buildDailyReportPayload(allRows, day, baseMeta = {}) {
   const sumTotals = (list) => {
     let liters = 0;
     let cost = 0;
+    let unpriced = 0;
     for (const r of list) {
       liters += Number(r.liters) || 0;
-      cost += Number(r.cost) || 0;
+      if (r.cost == null) unpriced += 1;
+      else cost += Number(r.cost) || 0;
     }
-    return { count: list.length, liters: round6(liters), cost: Math.round(cost) };
+    return { count: list.length, liters: round6(liters), cost: Math.round(cost), ...(unpriced > 0 && { unpriced }) };
   };
 
   const summary = sumTotals(dayRows);
@@ -241,7 +243,7 @@ export function buildDailyReportPayload(allRows, day, baseMeta = {}) {
     liters: summary.liters,
     cost: summary.cost,
     last_liters: prevSummary.count > 0 ? prevSummary.liters : null,
-    last_cost: prevSummary.count > 0 ? prevSummary.cost : null,
+    last_cost: prevSummary.count > 0 && !prevSummary.unpriced ? prevSummary.cost : null,
     mom_delta: prevSummary.count > 0 ? round6(summary.liters - prevSummary.liters) : null,
     mom: prevSummary.liters > 0 ? summary.liters / prevSummary.liters - 1 : null,
     year_liters: null,
@@ -288,7 +290,7 @@ export function buildDailyReportPayload(allRows, day, baseMeta = {}) {
     category: r.category ?? "",
     fuel: r.fuel ?? "",
     liters: round6(r.liters),
-    cost: Math.round(Number(r.cost) || 0),
+    cost: r.cost == null ? null : Math.round(Number(r.cost) || 0),
     plate: r.plate ?? "",
     status: r.status ?? r.origin ?? "",
     sap_status: r.sap_status ?? ""

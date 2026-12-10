@@ -139,17 +139,17 @@ function DashboardFilters({ initial, defaultMonth, today, options, onApply }) {
 function ExecutiveKpis({ report, periodLabel, isDaily }) {
   const totalUnits = report.units.at(-1);
   const prev = totalUnits?.name === "TOTAL PERIODE" ? totalUnits : {};
-  const { count = 0, liters = 0, cost = 0 } = report.summary ?? {};
+  const { count = 0, liters = 0, cost = 0, unpriced = 0 } = report.summary ?? {};
   const avgLiters = count > 0 ? liters / count : 0;
-  const avgPrice = liters > 0 ? cost / liters : 0;
-  const costDelta = prev.last_cost > 0 ? cost / prev.last_cost - 1 : null;
-  const costYoy = !isDaily && prev.year_cost > 0 ? cost / prev.year_cost - 1 : null;
+  const avgPrice = unpriced ? null : liters > 0 ? cost / liters : 0;
+  const costDelta = !unpriced && prev.last_cost > 0 ? cost / prev.last_cost - 1 : null;
+  const costYoy = !unpriced && !isDaily && prev.year_cost > 0 ? cost / prev.year_cost - 1 : null;
   const literDelta = prev.last_liters > 0 ? liters / prev.last_liters - 1 : null;
   const literYoy = !isDaily && prev.year_liters > 0 ? liters / prev.year_liters - 1 : null;
   const deltaSuffix = isDaily ? "DoD" : "MoM";
 
   const activeDays = Number(report.activeDaysInMonth) || 0;
-  const avgDailyCost = isDaily && activeDays > 0 ? (Number(report.monthSummary?.cost) || 0) / activeDays : null;
+  const avgDailyCost = isDaily && activeDays > 0 && !report.monthSummary?.unpriced ? (Number(report.monthSummary?.cost) || 0) / activeDays : null;
   const avgDailyLiters = isDaily && activeDays > 0 ? (Number(report.monthSummary?.liters) || 0) / activeDays : null;
 
   const dinasTotal = report.departments.reduce((sum, row) => sum + (Number(row.dinas) || 0), 0);
@@ -158,12 +158,13 @@ function ExecutiveKpis({ report, periodLabel, isDaily }) {
   return <dl className="dash-kpi-grid" aria-label={"Ringkasan KPI " + periodLabel}>
     <div className="dash-kpi-card">
       <div className="dash-kpi-head">
-        <dt>Total biaya BBM</dt>
+        <dt>{unpriced ? "Biaya BBM terhitung" : "Total biaya BBM"}</dt>
         <span className="bbm-metric-icon metric-wallet"><FioriIcon name="wallet" size={19} /></span>
       </div>
-      <dd className="dash-kpi-value"><span>Rp </span>{idr.format(cost)}</dd>
+      <dd className="dash-kpi-value">{unpriced > 0 && unpriced === count ? "—" : <><span>Rp </span>{idr.format(cost)}</>}</dd>
       <dd className="dash-kpi-foot">
-        <DeltaPill ratio={costDelta} suffix={deltaSuffix} />
+        {unpriced > 0 ? <span className="dash-kpi-sub">{idr.format(unpriced)} transaksi menunggu tarif</span>
+          : <DeltaPill ratio={costDelta} suffix={deltaSuffix} />}
         {costYoy != null && <span className="dash-kpi-sub">{signedPct.format(costYoy)} YoY</span>}
         {avgDailyCost != null && <span className="dash-kpi-sub">Rata-rata {compactCurrency(avgDailyCost)}/hari</span>}
       </dd>
@@ -200,7 +201,7 @@ function ExecutiveKpis({ report, periodLabel, isDaily }) {
         <dt>Biaya efektif / liter</dt>
         <span className="bbm-metric-icon metric-bar"><FioriIcon name="barChart" size={19} /></span>
       </div>
-      <dd className="dash-kpi-value"><span>Rp </span>{idr.format(Math.round(avgPrice))}</dd>
+      <dd className="dash-kpi-value">{avgPrice == null ? "—" : <><span>Rp </span>{idr.format(Math.round(avgPrice))}</>}</dd>
       <dd className="dash-kpi-foot">
         <span className="dash-kpi-sub">
           {dinasShare != null ? pctFmt.format(dinasShare) + " Dinas · " + pctFmt.format(Math.max(0, 1 - dinasShare)) + " Pribadi" : "Belum ada pemakaian"}

@@ -90,16 +90,19 @@ function monthFor(lane, master) {
 function Metrics({ report, month }) {
   const totalUnits = report.units.at(-1);
   const previous = totalUnits?.name === "TOTAL PERIODE" ? totalUnits : {};
+  const { unpriced = 0, count, cost } = report.summary;
   const metrics = [
     { name: "Total transaksi", value: report.summary.count, icon: "receipt", detail: monthName(month) },
     { name: "Volume BBM", value: report.summary.liters, unit: "L", icon: "volume", baseline: previous.last_liters },
-    { name: "Total biaya", value: report.summary.cost, prefix: "Rp", icon: "wallet", baseline: previous.last_cost }
+    { name: unpriced ? "Biaya terhitung" : "Total biaya", value: unpriced === count && unpriced > 0 ? null : cost,
+      prefix: "Rp", icon: "wallet", baseline: unpriced ? null : previous.last_cost,
+      detail: unpriced ? format.format(unpriced) + " transaksi menunggu tarif" : undefined }
   ];
   return <dl className="bbm-metrics" aria-label="Ringkasan periode">
     {metrics.map(({ name, value, unit, prefix, detail, icon, baseline }) => <div className="bbm-metric" key={icon}>
       <span className={"bbm-metric-icon metric-" + icon}><FioriIcon name={icon} size={20} /></span>
       <dt>{name}</dt>
-      <dd>{prefix && <span>{prefix} </span>}{summaryFormat(value)}{unit && <span> {unit}</span>}</dd>
+      <dd>{value == null ? "—" : <>{prefix && <span>{prefix} </span>}{summaryFormat(value)}{unit && <span> {unit}</span>}</>}</dd>
       <dd className="bbm-metric-detail">{baseline > 0 ? signedPercent.format(value / baseline - 1) + " dari bulan lalu" : detail ?? monthName(month)}</dd>
     </div>)}
   </dl>;
@@ -339,6 +342,9 @@ export default function Bbm({ session, initialContext, revision }) {
       {filters.month && <ReportFilters key={lane + ":" + (initialContext?.key ?? "")} initial={filters}
         defaultMonth={defaultMonth || filters.month} options={options} onApply={applyFilters} />}
       {report && <Metrics report={report} month={filters.month} />}
+      {report?.summary.unpriced > 0 && <MessageStrip tone="info" title="Tarif historis belum lengkap">
+        Volume BBM sudah tercatat. Rupiah terisi setelah tarif untuk tanggal transaksi tersedia di katalog.
+      </MessageStrip>}
 
       {filters.month && <section className="panel bbm-results" aria-labelledby="bbm-report-title">
         <nav className="report-tabs bbm-report-tabs" aria-label="Jenis laporan BBM">
