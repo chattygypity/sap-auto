@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { InvalidWorkbook, MAX_BYTES, reportMetadata, validISODate } from "../server/iw29.js";
 import { caller, checked, HttpError, processUpload, RECEIPT, respondError, serverContext,
   signedUpload, UUID } from "../server/iw29-http.js";
+import { ACTIVE_EXPORT_STATUSES } from "../shared/iw29-export-status.js";
 
 const TOKEN = /^iw29_pc_([0-9a-f]{64})$/;
 const DEVICE = "id,label,created_at,last_seen_at,revoked_at,supports_end_date";
@@ -19,7 +20,7 @@ function fields(body, keys) {
 
 function publicJob(job, actor) {
   if (!job) return null;
-  const { requester_id, upload_id, claim_id, request_id, source, ...safe } = job;
+  const { requester_id, upload_id, claim_id, request_id, source, cancelled_by, ...safe } = job;
   return { ...safe, mine: requester_id === actor };
 }
 
@@ -42,6 +43,15 @@ async function reviewerAction(req, db, source, input) {
       created_by: userId }).select(DEVICE).single());
     return { device, token };
   }
+  if (input.action === "cancel") {
+    const jobId = uuid(input.jobId);
+    const status = input.status ?? "WAITING";
+    if (!ACTIVE_EXPORT_STATUSES.includes(status)) throw new HttpError(400, "Status pembatalan tidak valid.");
+    const job = checked(await db.rpc("iw29_cancel_export", {
+      p_source: source, p_actor: userId, p_job: jobId, p_expected_status: status
+    }));
+    return { job: publicJob(job, userId) };
+  }
   let args;
   if (input.action === "enqueue") {
     args = fields(input, ["deviceId", "requestId"]);
@@ -60,7 +70,7 @@ async function reviewerAction(req, db, source, input) {
     args = fields(input, ["jobId", "decisionId"]);
     if (!["terminate", "cancel"].includes(input.decision)) throw new HttpError(400, "Keputusan sesi tidak valid.");
     args.decision = input.decision;
-  } else if (["cancel", "close"].includes(input.action)) {
+  } else if (input.action === "close") {
     args = fields(input, ["jobId"]);
   } else {
     throw new HttpError(400, "Aksi antrean tidak dikenal.");
@@ -71,6 +81,7 @@ async function reviewerAction(req, db, source, input) {
 }
 
 async function processJob(db, source, rpc, args, job) {
+  if (job.status === "CANCELLED") return { job };
   if (job.status === "COMPLETED") {
     const receipt = checked(await db.from("iw29_imports").select(RECEIPT).eq("id", job.receipt_id).single());
     return { job, receipt };
@@ -98,12 +109,16 @@ async function deviceAction(db, source, input, token, storageOrigin) {
     { p_source: source, p_pc: device.id, p_action: action, p_args: args }));
   const supportsEndDate = input.supportsEndDate === true;
   if (input.action === "ping") return { ...(await rpc("ping", { supportsEndDate })), storageOrigin };
-  if (input.action === "claim") return { job: await rpc("claim", { ...fields(input, ["claimId"]), supportsEndDate }) };
+  if (input.action === "claim") {
+    const job = await rpc("claim", { ...fields(input, ["claimId"]), supportsEndDate });
+    // Pendamping lama membersihkan jurnal klaim saat web mengembalikan job null.
+    return { job: job?.status === "CANCELLED" ? null : job };
+  }
   const args = fields(input, ["claimId", "jobId"]);
   if (input.action === "heartbeat" || input.action === "read") return { job: await rpc(input.action, args) };
   if (input.action === "waitDuplicateLogin") {
     const job = await rpc(input.action, { ...args, decisionId: uuid(input.decisionId) });
-    return { decision: job.decision ?? null };
+    return { decision: job.status === "CANCELLED" ? "cancel" : job.decision ?? null };
   }
   if (input.action === "finish") {
     if (!["cancelled", "sap_failed", "invalid_xlsx", "interrupted"].includes(input.result)) {

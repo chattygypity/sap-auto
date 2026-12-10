@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import JobReceipt from "./ExportReceipt.jsx";
 import { FioriIcon, MessageBox, MessageStrip, ObjectStatus } from "./FioriUI.jsx";
+import { ACTIVE_EXPORT_STATUSES, CLAIMED_EXPORT_STATUSES, EXPORT_STALL_MS } from "../shared/iw29-export-status.js";
 
 const dateWita = new Intl.DateTimeFormat("id-ID", { timeZone: "Asia/Makassar", dateStyle: "short", timeStyle: "short" });
 const calendarWita = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Makassar", year: "numeric", month: "2-digit", day: "2-digit" });
@@ -21,8 +22,6 @@ const problem = {
   review_closed: "Reviewer telah menutup pekerjaan setelah pemeriksaan.",
   device_revoked: "Akses Pendamping dicabut saat pekerjaan masih aktif."
 };
-const active = new Set(["WAITING", "RUNNING", "AWAITING_SAP_DECISION", "XLSX_READY", "CHECK_REQUIRED"]);
-const heartbeatRequired = new Set(["RUNNING", "AWAITING_SAP_DECISION", "XLSX_READY"]);
 const seen = (stamp) => stamp ? dateWita.format(new Date(stamp)) + " WITA" : "belum terhubung";
 const online = (stamp, now) => Boolean(stamp && now - Date.parse(stamp) < 60000);
 const statusOf = (job, now) => job.status === "WAITING" && now - Date.parse(job.created_at) >= 1800000 ? "EXPIRED" : job.status;
@@ -49,12 +48,17 @@ function JobRow({ job, pc, now, busy, act, requestConfirm, session }) {
   const [label, tone] = labels[status] ?? [status, "neutral"];
   const canDecide = job.mine && status === "AWAITING_SAP_DECISION" && !job.decision
     && Date.parse(job.decision_expires_at) > now;
-  const stalled = heartbeatRequired.has(status) && !online(job.last_seen_at, now);
+  const stalled = CLAIMED_EXPORT_STATUSES.includes(status)
+    && ![job.last_seen_at, job.updated_at, pc?.last_seen_at].some((stamp) => (
+      stamp && now - Date.parse(stamp) < EXPORT_STALL_MS
+    ));
+  const canCancel = status === "WAITING" || status === "CHECK_REQUIRED" || stalled;
+  const pcLabel = pc?.label ?? "Pendamping yang dicabut";
   const instruction = nextStep(job, status, now);
   return <li className="export-job">
     <div className="export-job-status">
       <ObjectStatus tone={tone}>{label}</ObjectStatus>
-      <strong>{pc?.label ?? "Pendamping yang dicabut"}</strong>
+      <strong>{pcLabel}</strong>
       <small>IW29 {job.end_on ? "" : "sejak "}{job.selected_on.split("-").reverse().join("/")}
         {job.end_on && " s.d. " + job.end_on.split("-").reverse().join("/")}</small>
       <small>Diperbarui {seen(job.updated_at)}</small>
@@ -86,18 +90,18 @@ function JobRow({ job, pc, now, busy, act, requestConfirm, session }) {
       }>
         <p>Mengakhiri sesi lama bisa menghilangkan pekerjaan yang belum disimpan.</p>
       </MessageStrip>}
-      {job.mine && status === "WAITING" && <button type="button" className="secondary" disabled={busy}
-        onClick={() => act({ action: "cancel", jobId: job.id })}>Batalkan permintaan</button>}
-      {job.mine && status === "CHECK_REQUIRED" && <button type="button" className="secondary" disabled={busy} onClick={() => {
+      {canCancel && <button type="button" className="secondary danger-action" disabled={busy} onClick={() => {
         requestConfirm({
-          tone: "critical",
-          title: "Tutup pekerjaan setelah pemeriksaan?",
-          message: "Pastikan proses SAP di PC sudah berhenti dan file XLSX telah diperiksa sebelum menutup pekerjaan ini.",
-          confirmLabel: "Tutup pekerjaan",
-          destructive: false,
-          onConfirm: () => act({ action: "close", jobId: job.id })
+          tone: "negative",
+          title: "Batalkan antrean ekspor?",
+          message: status === "WAITING"
+            ? `Permintaan ekspor pada ${pcLabel} akan dibatalkan dan tetap tercatat di riwayat.`
+            : `Pastikan proses ekspor di ${pcLabel} sudah berhenti. Hasil XLSX yang sudah dibuat tetap tersedia.`,
+          confirmLabel: "Batalkan antrean",
+          destructive: true,
+          onConfirm: () => act({ action: "cancel", jobId: job.id, status })
         });
-      }}>Tutup setelah pemeriksaan</button>}
+      }}>Batalkan antrean</button>}
       {job.receipt_id && <JobReceipt key={job.receipt_id} session={session} id={job.receipt_id} />}
     </div>
   </li>;
@@ -160,7 +164,7 @@ export default function Companion({ session, onImport, children }) {
   const connected = online(selected?.last_seen_at, now);
   const today = calendarWita.format(new Date(now));
   const needsWorkerUpdate = Boolean(endDate && selected && !selected.supports_end_date);
-  const blockingJob = jobs.find((job) => active.has(statusOf(job, now)));
+  const blockingJob = jobs.find((job) => ACTIVE_EXPORT_STATUSES.includes(statusOf(job, now)));
 
   async function act(input, onSuccess) {
     if (inFlight.current) return false;

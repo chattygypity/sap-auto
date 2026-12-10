@@ -150,7 +150,7 @@ test("membuka revisi IW29 dan mengembalikan filter, halaman, serta fokus kandida
     assert.ok(bodyText().includes("PC offline"));
     assert.ok(bodyText().includes(".\\PENDAMPING-WEB.cmd --recover"));
     assert.equal(button("Minta ekspor").disabled, true);
-    assert.equal(button("Tutup setelah pemeriksaan").disabled, false);
+    assert.equal(button("Batalkan antrean").disabled, false);
     assert.equal(button("Akhiri sesi lama"), undefined);
 
     const receiptDetails = window.document.querySelector(".job-receipt");

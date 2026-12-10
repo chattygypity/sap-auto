@@ -22,6 +22,8 @@ Reviewer memilih PC dan tanggal WITA di panel **Ekspor dari SAP**. PC mengklaim 
 
 Di folder hasil ekstrak paket Portable, jalankan `.\PENDAMPING-WEB.cmd --setup` dari PowerShell. Mulai paket `2026.12.06-web.3`, penyiapan juga dapat dibuka dengan klik dua kali `PENDAMPING-WEB.cmd`. Jalankan `.\PENDAMPING-WEB.cmd --check` untuk memeriksa koneksi dan `.\PENDAMPING-WEB.cmd --run` untuk mulai menerima pekerjaan. Gunakan `--recover` dengan XLSX asli jika hasil SAP perlu direkonsiliasi. Deployment Preview yang diproteksi memerlukan akses otomasi Vercel di PC di samping kunci Pendamping. Keduanya tersimpan melalui DPAPI.
 
+Reviewer dapat memilih **Batalkan antrean** pada baris **Antrean ekspor**, termasuk untuk permintaan reviewer lain. Tombol tersedia saat permintaan menunggu PC, berstatus **Perlu diperiksa**, atau setelah dua menit tanpa aktivitas dari pekerjaan dan PC yang menjalankannya. Untuk pekerjaan yang sudah diambil PC, periksa bahwa proses ekspor SAP telah berhenti sebelum mengonfirmasi. Baris tetap tercatat di riwayat dan antrean dapat menerima permintaan baru. Jika tanda terima impor sudah tersimpan, baris berstatus **Impor selesai**.
+
 ## Realisasi dan Laporan BBM
 
 Laporan historis membaca salinan Google Sheets yang diaktifkan di Supabase setelah rekonsiliasi. Google Sheets tetap melayani realisasi yang sedang berjalan. Form dan laporan Pilot Supabase memakai transaksi yang ditetapkan khusus untuk pilot. Operator memilih **Input penyaluran manual** dari tab **Kandidat SAP** di IW29. Admin Sarana BBM memakai modal **Proses notifikasi** untuk penugasan, penyaluran, odometer, dan pelengkapan SAP. **Laporan BBM** menyediakan ringkasan, rincian, dan unduhan CSV. Simpan penyaluran di satu jalur.

@@ -9,8 +9,12 @@ const [reviewer, second, pc, otherPc, requestId, secondRequest, claim, otherClai
 const day = "2025-06-01";
 const source = "fixture-iw29";
 const file = "IW29_20250601_20250601T105001_WITA_aaaaaaaaaa12.xlsx";
+const reportRows = [{
+  snapshot_key: "d".repeat(32), row_number: 2, notif: "00000123", valid_notif: true,
+  status: "SIAP", indication: true, reason: "", data: { order: "0012345", liters: 10, systemStatus: "NOPR ORAS" }
+}];
 
-test("antrean perangkat, sesi ganda, pemulihan file dan tanda terima impor", async () => {
+async function withQueue(check) {
   const db = new PGlite();
   try {
     await db.exec(
@@ -31,6 +35,17 @@ test("antrean perangkat, sesi ganda, pemulihan file dan tanda terima impor", asy
         [source, actor, action, JSON.stringify(args)]);
       return rows[0].result;
     }
+    async function commit(upload, digest) {
+      const { rows } = await db.query("select public.iw29_commit_import($1,$2,$3,$4,$5,$6) as result",
+        [upload.upload_id, reviewer, digest, day, "2025-06-01T10:50:01+08:00", JSON.stringify(reportRows)]);
+      return rows[0].result;
+    }
+    await check({ db, call, commit });
+  } finally { await db.close(); }
+}
+
+test("antrean perangkat, sesi ganda, pemulihan file dan tanda terima impor", () => (
+  withQueue(async ({ db, call, commit }) => {
     const request = { deviceId: pc, requestId, date: day };
     const queued = await call("web", reviewer, "enqueue", request);
     assert.equal(queued.status, "WAITING");
@@ -56,11 +71,7 @@ test("antrean perangkat, sesi ganda, pemulihan file dan tanda terima impor", asy
     await assert.rejects(call("pc", pc, "prepare", { ...xlsx, size: 2100 }), /XLSX asli/);
     await assert.rejects(call("pc", pc, "finalize", scoped), /Tanda terima impor belum tersedia/);
 
-    const receipt = (await db.query("select public.iw29_commit_import($1,$2,$3,$4,$5,$6) as result",
-      [upload.upload_id, reviewer, "f".repeat(64), day, "2025-06-01T10:50:01+08:00", JSON.stringify([
-        { snapshot_key: "d".repeat(32), row_number: 2, notif: "00000123", valid_notif: true,
-          status: "SIAP", indication: true, reason: "", data: { order: "0012345", liters: 10, systemStatus: "NOPR ORAS" } }
-      ])])).rows[0].result;
+    const receipt = await commit(upload, "f".repeat(64));
     const done = await call("pc", pc, "finalize", scoped);
     assert.equal(done.status, "COMPLETED");
     assert.equal(done.receipt_id, receipt.id);
@@ -93,5 +104,62 @@ test("antrean perangkat, sesi ganda, pemulihan file dan tanda terima impor", asy
     await db.exec("reset role; set role authenticated");
     await assert.rejects(db.query("select * from public.iw29_devices"), /permission denied/);
     await assert.rejects(db.query("select public.iw29_pc_job(null,null,null,null)"), /permission denied/);
-  } finally { await db.close(); }
-});
+  })
+));
+
+test("reviewer membatalkan antrean PC lain dengan status terkini dan menjaga impor", () => (
+  withQueue(async ({ db, call, commit }) => {
+    const cancel = async (id, status, actor = second, target = source) => {
+      const { rows } = await db.query("select public.iw29_cancel_export($1,$2,$3,$4) as result",
+        [target, actor, id, status]);
+      return rows[0].result;
+    };
+    const waiting = await call("web", reviewer, "enqueue", { deviceId: pc, requestId, date: day });
+    await assert.rejects(cancel(waiting.id, "WAITING", ids[9]), /peran reviewer/);
+    await assert.rejects(cancel(waiting.id, "WAITING", second, "other-source"), /tidak ditemukan/);
+    const cancelled = await cancel(waiting.id, "WAITING");
+    assert.equal(cancelled.status, "CANCELLED");
+    assert.equal(cancelled.cancelled_by, second);
+    assert.equal(cancelled.requester_id, reviewer);
+    assert.equal((await cancel(waiting.id, "WAITING", reviewer)).cancelled_by, second);
+    assert.equal(await call("pc", pc, "claim", { claimId: claim }), null);
+
+    const next = await call("web", reviewer, "enqueue", { deviceId: otherPc, requestId: secondRequest, date: day });
+    const scoped = { jobId: next.id, claimId: otherClaim };
+    assert.equal((await call("pc", otherPc, "claim", scoped)).status, "RUNNING");
+    await assert.rejects(cancel(next.id, "WAITING"), /Status ekspor sudah berubah/);
+    await assert.rejects(cancel(next.id, "RUNNING"), /Pendamping masih merespons/);
+    const upload = await call("pc", otherPc, "prepare", { ...scoped, name: file, size: 2000, date: day });
+    await db.query("update public.iw29_export_jobs set last_seen_at=null, updated_at=now()-interval '3 minutes' where id=$1",
+      [next.id]);
+    await assert.rejects(cancel(next.id, "XLSX_READY"), /Pendamping masih merespons/);
+    await db.query("update public.iw29_devices set last_seen_at=now()-interval '3 minutes' where id=$1", [otherPc]);
+    assert.equal((await cancel(next.id, "XLSX_READY")).status, "CANCELLED");
+    await assert.rejects(commit(upload, "a".repeat(64)), /Antrean ekspor sudah dibatalkan/);
+    assert.equal((await db.query("select count(*)::int as n from public.iw29_imports")).rows[0].n, 0);
+    assert.equal((await call("pc", otherPc, "finish", { ...scoped, result: "interrupted" })).status, "CANCELLED");
+
+    const reviewed = await call("web", reviewer, "enqueue", { deviceId: pc, requestId: ids[10], date: day });
+    const reviewArgs = { jobId: reviewed.id, claimId: claim };
+    await call("pc", pc, "claim", reviewArgs);
+    await call("pc", pc, "finish", { ...reviewArgs, result: "interrupted" });
+    assert.equal((await cancel(reviewed.id, "CHECK_REQUIRED")).status, "CANCELLED");
+
+    const last = await call("web", reviewer, "enqueue", { deviceId: pc, requestId: ids[11], date: day });
+    const lastArgs = { jobId: last.id, claimId: decisionId };
+    await call("pc", pc, "claim", lastArgs);
+    const uploaded = await call("pc", pc, "prepare", { ...lastArgs, name: file, size: 2000, date: day });
+    const committed = await commit(uploaded, "a".repeat(64));
+    await db.query("update public.iw29_export_jobs set last_seen_at=null, updated_at=now()-interval '3 minutes' where id=$1",
+      [last.id]);
+    await db.query("update public.iw29_devices set last_seen_at=now()-interval '3 minutes' where id=$1", [pc]);
+    const reconciled = await cancel(last.id, "XLSX_READY");
+    assert.equal(reconciled.status, "COMPLETED");
+    assert.equal(reconciled.receipt_id, committed.id);
+    assert.equal(reconciled.cancelled_by, null);
+    assert.equal((await db.query("select count(*)::int as n from public.iw29_devices where revoked_at is null")).rows[0].n, 2);
+
+    await db.exec("reset role; set role authenticated");
+    await assert.rejects(cancel(waiting.id, "WAITING"), /permission denied/);
+  })
+));
