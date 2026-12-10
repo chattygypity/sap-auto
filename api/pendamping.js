@@ -1,11 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
-import { InvalidWorkbook, MAX_BYTES, reportMetadata } from "../server/iw29.js";
+import { InvalidWorkbook, MAX_BYTES, reportMetadata, validISODate } from "../server/iw29.js";
 import { caller, checked, HttpError, processUpload, RECEIPT, respondError, serverContext,
   signedUpload, UUID } from "../server/iw29-http.js";
 
 const TOKEN = /^iw29_pc_([0-9a-f]{64})$/;
-const DEVICE = "id,label,created_at,last_seen_at,revoked_at";
-const JOB = "id,device_id,requester_id,selected_on,status,decision_id,decision,decision_expires_at,file_name,receipt_id,error_code,created_at,updated_at,last_seen_at";
+const DEVICE = "id,label,created_at,last_seen_at,revoked_at,supports_end_date";
+const JOB = "id,device_id,requester_id,selected_on,end_on,status,decision_id,decision,decision_expires_at,file_name,receipt_id,error_code,created_at,updated_at,last_seen_at";
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 
 function uuid(value) {
@@ -45,12 +45,14 @@ async function reviewerAction(req, db, source, input) {
   let args;
   if (input.action === "enqueue") {
     args = fields(input, ["deviceId", "requestId"]);
-    if (input.date) {
-      if (typeof input.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(input.date)
-          || Number.isNaN(Date.parse(input.date)) || new Date(input.date).toISOString().slice(0, 10) !== input.date) {
-        throw new HttpError(400, "Tanggal awal IW29 tidak valid.");
-      }
-      args.date = input.date;
+    for (const [field, label] of [["date", "awal"], ["endDate", "akhir"]]) {
+      const value = input[field];
+      if (value == null || value === "") continue;
+      if (!validISODate(value)) throw new HttpError(400, "Tanggal " + label + " IW29 tidak valid.");
+      args[field] = value;
+    }
+    if (args.date && args.endDate && args.endDate < args.date) {
+      throw new HttpError(400, "Tanggal akhir IW29 harus sama dengan atau setelah tanggal awal.");
     }
   } else if (input.action === "revoke") {
     args = fields(input, ["deviceId"]);
@@ -94,8 +96,9 @@ async function deviceAction(db, source, input, token, storageOrigin) {
   if (!device) throw new HttpError(401, "Kunci Pendamping tidak berlaku.");
   const rpc = async (action, args) => checked(await db.rpc("iw29_pc_job",
     { p_source: source, p_pc: device.id, p_action: action, p_args: args }));
-  if (input.action === "ping") return { ...(await rpc("ping", {})), storageOrigin };
-  if (input.action === "claim") return { job: await rpc("claim", fields(input, ["claimId"])) };
+  const supportsEndDate = input.supportsEndDate === true;
+  if (input.action === "ping") return { ...(await rpc("ping", { supportsEndDate })), storageOrigin };
+  if (input.action === "claim") return { job: await rpc("claim", { ...fields(input, ["claimId"]), supportsEndDate }) };
   const args = fields(input, ["claimId", "jobId"]);
   if (input.action === "heartbeat" || input.action === "read") return { job: await rpc(input.action, args) };
   if (input.action === "waitDuplicateLogin") {
@@ -113,7 +116,7 @@ async function deviceAction(db, source, input, token, storageOrigin) {
       throw new HttpError(400, "Ukuran XLSX ekspor tidak valid.");
     }
     const meta = reportMetadata(input.name);
-    const job = await rpc("prepare", { ...args, name: input.name, size: input.size, date: meta.selected });
+    const job = await rpc("prepare", { ...args, name: input.name, size: input.size, date: meta.selected, endDate: meta.endOn });
     if (job.status !== "XLSX_READY" || !job.upload_id) return { job };
     try {
       const upload = await signedUpload(db, job.upload_id);

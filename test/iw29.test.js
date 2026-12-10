@@ -57,6 +57,12 @@ test("parse alias, tanggal, nomor teks, APPR/NOAP, liter, dan kelompok BBM", asy
   assert.deepEqual(await parseWorkbook(await xlsx([])), { rows: [], read: 0 });
   await assert.rejects(parseWorkbook(Buffer.from("bukan workbook")), InvalidWorkbook);
   assert.equal(reportMetadata(names[0]).exported, "2026-12-04T18:10:00+08:00");
+  assert.equal(reportMetadata(names[0]).endOn, null);
+  assert.deepEqual(reportMetadata(names[0].replace("20261201_", "20261201-20261231_")), {
+    selected: "2026-12-01", endOn: "2026-12-31", exported: "2026-12-04T18:10:00+08:00"
+  });
+  assert.throws(() => reportMetadata(names[0].replace("20261201_", "20261201-20261130_")), InvalidWorkbook);
+  assert.throws(() => reportMetadata(names[0].replace("20261201_", "20261201-20261232_")), InvalidWorkbook);
   assert.throws(() => reportMetadata(names[0].replace("20261201", "20260231")), InvalidWorkbook);
 });
 

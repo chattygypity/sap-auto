@@ -44,14 +44,22 @@ function isoDay(value) {
   return Number.isFinite(+date) && date.toISOString().slice(0, 10) === text ? text : "";
 }
 
+export function validISODate(value) {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    value >= "0001-01-01" && Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString().slice(0, 10) === value;
+}
+
 export function reportMetadata(name) {
-  const match = /^IW29_(\d{8})_(\d{8})T(\d{2})(\d{2})(\d{2})_WITA_[a-f0-9]{12}\.xlsx$/.exec(name);
+  const match = /^IW29_(\d{8})(?:-(\d{4})(\d{2})(\d{2}))?_(\d{8})T(\d{2})(\d{2})(\d{2})_WITA_[a-f0-9]{12}\.xlsx$/.exec(name);
   const selected = match && isoDay(match[1]);
-  const day = match && isoDay(match[2]);
-  if (!selected || !day || +match[3] > 23 || +match[4] > 59 || +match[5] > 59) {
+  const endOn = match?.[2] ? match.slice(2, 5).join("-") : null;
+  const day = match && isoDay(match[5]);
+  if (!selected || !day || (endOn && (!validISODate(endOn) || endOn < selected)) ||
+      +match[6] > 23 || +match[7] > 59 || +match[8] > 59) {
     throw new InvalidWorkbook("Pilih file XLSX IW29 asli dari Laporan lokal SAP-AUTO Portable.");
   }
-  return { selected, exported: [day, "T", match[3], ":", match[4], ":", match[5], "+08:00"].join("") };
+  return { selected, endOn, exported: [day, "T", match[6], ":", match[7], ":", match[8], "+08:00"].join("") };
 }
 
 function normalize(number, values) {

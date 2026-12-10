@@ -55,7 +55,8 @@ function JobRow({ job, pc, now, busy, act, requestConfirm, session }) {
     <div className="export-job-status">
       <ObjectStatus tone={tone}>{label}</ObjectStatus>
       <strong>{pc?.label ?? "Pendamping yang dicabut"}</strong>
-      <small>IW29 sejak {job.selected_on.split("-").reverse().join("/")}</small>
+      <small>IW29 {job.end_on ? "" : "sejak "}{job.selected_on.split("-").reverse().join("/")}
+        {job.end_on && " s.d. " + job.end_on.split("-").reverse().join("/")}</small>
       <small>Diperbarui {seen(job.updated_at)}</small>
     </div>
     <div className="export-job-content">
@@ -118,6 +119,7 @@ export default function Companion({ session, onImport, children }) {
   const [pollError, setPollError] = useState("");
   const [deviceId, setDevice] = useState("");
   const [date, setDate] = useState("");
+  const [endDate, setEndDate] = useState("");
   const [busy, setBusy] = useState(false);
   const [provision, setProvision] = useState(null);
   const [refresh, setRefresh] = useState(0);
@@ -156,6 +158,8 @@ export default function Companion({ session, onImport, children }) {
   const jobs = data?.jobs ?? [];
   const selected = devices.find((pc) => pc.id === deviceId) ?? devices[0];
   const connected = online(selected?.last_seen_at, now);
+  const today = calendarWita.format(new Date(now));
+  const needsWorkerUpdate = Boolean(endDate && selected && !selected.supports_end_date);
   const blockingJob = jobs.find((job) => active.has(statusOf(job, now)));
 
   async function act(input, onSuccess) {
@@ -186,10 +190,10 @@ export default function Companion({ session, onImport, children }) {
 
   async function enqueue(event) {
     event.preventDefault();
-    if (!selected || blockingJob || pollError || inFlight.current) return;
-    const selection = selected.id + ":" + date;
+    if (!selected || blockingJob || pollError || inFlight.current || needsWorkerUpdate) return;
+    const selection = [selected.id, date, endDate].join(":");
     if (requestId.current?.selection !== selection) requestId.current = { value: crypto.randomUUID(), selection };
-    if (await act({ action: "enqueue", deviceId: selected.id, date, requestId: requestId.current.value })) requestId.current = null;
+    if (await act({ action: "enqueue", deviceId: selected.id, date, endDate, requestId: requestId.current.value })) requestId.current = null;
   }
 
   return <>
@@ -205,9 +209,12 @@ export default function Companion({ session, onImport, children }) {
             {devices.map((pc) => <option key={pc.id} value={pc.id}>{pc.label} · {online(pc.last_seen_at, now) ? "Online" : "Offline"}</option>)}
           </select></label>
           <label>Tanggal awal (WITA)<input value={date} onChange={(event) => setDate(event.target.value)}
-            type="date" min="2000-01-01" max={calendarWita.format(new Date(now))} aria-describedby="export-date-help" /></label>
-          <button className="primary" disabled={busy || Boolean(blockingJob) || Boolean(pollError)}>Minta ekspor</button>
-          <small id="export-date-help">Tanggal kosong memakai hari ini (WITA).</small>
+            type="date" min="2000-01-01" max={today} aria-describedby="export-date-help" /></label>
+          <label>Tanggal akhir (WITA)<input value={endDate} onChange={(event) => setEndDate(event.target.value)}
+            type="date" min={date || today} max="9999-12-31" aria-describedby="export-date-help" /></label>
+          <button className="primary" disabled={busy || Boolean(blockingJob) || Boolean(pollError) || needsWorkerUpdate}>Minta ekspor</button>
+          <small id="export-date-help">Tanggal awal kosong memakai hari ini. Tanggal akhir boleh dikosongkan.</small>
+          {needsWorkerUpdate && <small role="status">Perbarui dan jalankan ulang Pendamping di PC ini untuk memakai tanggal akhir.</small>}
         </form>}
         {selected && <MessageStrip tone={connected ? "positive" : "critical"} title={connected ? "PC online" : "PC offline"} className="export-strip">
           <p>{selected.last_seen_at ? "Terakhir terhubung " + seen(selected.last_seen_at) + "." : "Belum pernah terhubung."}</p>

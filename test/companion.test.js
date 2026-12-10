@@ -66,6 +66,24 @@ test("antrean perangkat, sesi ganda, pemulihan file dan tanda terima impor", asy
     assert.equal(done.receipt_id, receipt.id);
     assert.equal((await call("pc", pc, "finalize", scoped)).receipt_id, receipt.id);
 
+    const range = { ...request, deviceId: otherPc, requestId: ids[9], endDate: "2025-06-30" };
+    await assert.rejects(call("web", reviewer, "enqueue", range), /Perbarui dan jalankan ulang/);
+    await call("pc", otherPc, "ping", { supportsEndDate: true });
+    await assert.rejects(call("web", reviewer, "enqueue", { ...range, endDate: "2025-05-31" }), /Tanggal akhir/);
+    const ranged = await call("web", reviewer, "enqueue", range);
+    assert.equal(ranged.end_on, "2025-06-30");
+    assert.equal(await call("pc", otherPc, "claim", { claimId: otherClaim }), null);
+    const claimedRange = await call("pc", otherPc, "claim", { claimId: otherClaim, supportsEndDate: true });
+    assert.equal(claimedRange.id, ranged.id);
+    assert.equal(claimedRange.end_on, "2025-06-30");
+    const rangeUpload = { ...xlsx, jobId: ranged.id, claimId: otherClaim };
+    await assert.rejects(call("pc", otherPc, "prepare", rangeUpload), /Tanggal pilihan/);
+    await assert.rejects(call("pc", otherPc, "prepare", { ...rangeUpload, endDate: "2025-06-29" }), /Tanggal pilihan/);
+    const acceptedRange = await call("pc", otherPc, "prepare", { ...rangeUpload, endDate: range.endDate,
+      name: file.replace("20250601_", "20250601-20250630_") });
+    assert.equal(acceptedRange.status, "XLSX_READY");
+    await call("pc", otherPc, "finish", { jobId: ranged.id, claimId: otherClaim, result: "invalid_xlsx" });
+
     const pending = await call("web", reviewer, "enqueue", { ...request, requestId: secondRequest });
     await call("web", reviewer, "revoke", { deviceId: pc });
     await assert.rejects(call("pc", pc, "claim", { claimId: claim }), /Kunci Pendamping tidak berlaku/);

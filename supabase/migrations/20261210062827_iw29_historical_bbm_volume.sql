@@ -35,9 +35,9 @@ declare
   definition text := replace(pg_get_functiondef('public.bbm_record_iw29(text,uuid,uuid,jsonb)'::regprocedure),chr(13),'');
   lookup_start integer := strpos(definition,'    select (v.item->>');
   lookup_end integer := strpos(definition,'    issue:=case');
-  tariff_gate text := $gate$      when active_rate is null or active_rate<>high_rate or active_rate not between 0.000001 and 1000000000
+  tariff_gate text := replace($gate$      when active_rate is null or active_rate<>high_rate or active_rate not between 0.000001 and 1000000000
         then 'Tarif BBM belum tersedia atau bertentangan pada tanggal notifikasi.'
-$gate$;
+$gate$,chr(13),'');
 begin
   if lookup_start=0 or lookup_end<=lookup_start or strpos(definition,tariff_gate)=0 then
     raise exception 'Definisi pencatatan SAP tidak sesuai dengan migrasi tarif historis.';
