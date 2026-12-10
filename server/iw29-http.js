@@ -42,9 +42,9 @@ export function checked(result) {
 }
 
 function displayReceipt(receipt) {
-  const { id, file_name, selected_on, exported_at, imported_at, counts, already, archived_at } = receipt;
+  const { id, file_name, selected_on, exported_at, imported_at, counts, already, reprocessed, archived_at } = receipt;
   return { id, file_name, selected_on, exported_at, imported_at, counts, already: Boolean(already),
-    ...(archived_at && { archived_at }) };
+    ...(archived_at && { archived_at }), ...(reprocessed && { reprocessed: true }) };
 }
 
 export async function authenticatedUser(req, db, message) {

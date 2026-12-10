@@ -32,12 +32,13 @@ async function xlsx(rows) {
 
 test("parse alias, tanggal, nomor teks, APPR/NOAP, liter, dan kelompok BBM", async () => {
   const withoutOrderStatus = ready.map((value, index) => index === 4 ? "NOPR" : value);
-  const completed = ready.map((value, index) => index === 4 ? "NOCO ORAS" : value);
+  const completed = ready.map((value, index) => index === 4 ? "  noco   oras  " : value);
   const { rows: parsed, read } = await parseWorkbook(await xlsx([ready, withoutOrderStatus, review, completed, other]));
   assert.equal(read, 5);
-  assert.equal(parsed.length, 3);
+  assert.equal(parsed.length, 4);
   assert.equal(parsed[1].row_number, 5);
-  assert.deepEqual(await parseWorkbook(await xlsx([completed])), { rows: [], read: 1 });
+  assert.equal(parsed[2].data.systemStatus, "NOCO ORAS");
+  assert.deepEqual(await parseWorkbook(await xlsx([withoutOrderStatus])), { rows: [], read: 1 });
   const ambiguous = ready.map((value, index) => index === 9 ? "PERTAMAX 10 L + DEXLITE 5 L" : value);
   assert.equal((await parseWorkbook(await xlsx([ambiguous]))).rows[0].data.liters, null);
   assert.equal(parsed[0].notif, "00001234");
@@ -51,8 +52,8 @@ test("parse alias, tanggal, nomor teks, APPR/NOAP, liter, dan kelompok BBM", asy
   assert.equal(parsed[0].status, "SIAP");
   assert.equal(parsed[1].status, "TINJAU");
   assert.match(parsed[1].reason, /Status SAP belum APPR/);
-  assert.equal(parsed[2].indication, false);
-  assert.equal(parsed[2].data.day, "2026-12-01");
+  assert.equal(parsed[3].indication, false);
+  assert.equal(parsed[3].data.day, "2026-12-01");
   assert.deepEqual(await parseWorkbook(await xlsx([])), { rows: [], read: 0 });
   await assert.rejects(parseWorkbook(Buffer.from("bukan workbook")), InvalidWorkbook);
   assert.equal(reportMetadata(names[0]).exported, "2026-12-04T18:10:00+08:00");
@@ -84,7 +85,7 @@ test("impor dua periode, tanda terima retry, versi terbaru, dan akses database",
     updated[9] = "BBM PERTAMAX 15 L";
     const fileA = await xlsx([ready, review, other, other]);
     const invalid = [...ready];
-    invalid[4] = "NOCO ORAS";
+    invalid[4] = "NOCO";
     const fileB = await xlsx([updated, review, invalid]);
     const emptyFile = await xlsx([invalid]);
     async function prepare(file, name) {
@@ -93,12 +94,12 @@ test("impor dua periode, tanda terima retry, versi terbaru, dan akses database",
         [user, name, file.length]);
       return rows[0].id;
     }
-    async function commit(upload, file, name) {
+    async function commit(upload, file, name, oldFilter = false) {
       const { selected, exported } = reportMetadata(name);
       const parsed = await parseWorkbook(file);
       const { rows } = await db.query("select public.iw29_commit_import($1,$2,$3,$4,$5,$6,$7) as result", [
         upload, user, createHash("sha256").update(file).digest("hex"), selected, exported,
-        JSON.stringify(parsed.rows), parsed.read
+        JSON.stringify(oldFilter ? parsed.rows.filter(row => row.data.systemStatus === "NOPR ORAS") : parsed.rows), parsed.read
       ]);
       return rows[0].result;
     }
@@ -122,6 +123,7 @@ test("impor dua periode, tanda terima retry, versi terbaru, dan akses database",
     assert.deepEqual((await totals("combined")).summary, { count: 2, liters: 21, cost: 210000 });
     assert.deepEqual((await totals("pilot")).summary, { count: 1, liters: 15, cost: 150000 });
     const revision = [...ready];
+    revision[4] = "NOCO ORAS";
     revision[5] = "NOAP";
     revision[9] = "PERTAMAX 16,5 LITER";
     const revisionFile = await xlsx([revision]);
@@ -130,11 +132,11 @@ test("impor dua periode, tanda terima retry, versi terbaru, dan akses database",
     assert.equal(revised.counts.autoRecorded, 1);
     assert.deepEqual((await totals("combined")).summary, { count: 2, liters: 22.5, cost: 225000 });
     assert.equal((await totals("combined")).vehicles.reduce((sum, row) => sum + Number(row.cost), 0), 225000);
-    const row = (await db.query("select sap_user_status,revision from public.bbm_realizations")).rows[0];
-    assert.deepEqual(row, { sap_user_status: "NOAP", revision: 2 });
+    const row = (await db.query("select sap_status,sap_user_status,revision from public.bbm_realizations")).rows[0];
+    assert.deepEqual(row, { sap_status: "NOCO ORAS", sap_user_status: "NOAP", revision: 2 });
     const emptyName = "IW29_20261203_20261204T201000_WITA_abcdefabcdee.xlsx";
     const emptyUpload = await prepare(emptyFile, emptyName);
-    const unacceptable = { data: { systemStatus: "NOCO ORAS" } };
+    const unacceptable = { data: { systemStatus: "NOCO" } };
     await assert.rejects(db.query("select public.iw29_commit_import($1,$2,$3,$4,$5,$6,$7)",
       [emptyUpload, user, "e".repeat(64), "2026-12-03", "2026-12-04T20:10:00+08:00",
         JSON.stringify([unacceptable]), 1]), { code: "PT400" });
@@ -147,6 +149,22 @@ test("impor dua periode, tanda terima retry, versi terbaru, dan akses database",
       [previousClientUpload, user, "f".repeat(64), "2026-12-03", "2026-12-04T20:10:00+08:00",
         JSON.stringify([unacceptable])])).rows[0].result;
     assert.deepEqual([fromPreviousClient.counts.read, fromPreviousClient.counts.eligible, fromPreviousClient.counts.skipped], [1, 0, 1]);
+    const missed = ["02.12.2026", "00001239", "000012349", "Permintaan BBM", "NOCO ORAS", "APPR",
+      "42", "01", "Operator", "PERTAMAX 10 LITER"];
+    const recoveryFile = await xlsx([ready, missed]);
+    const recoveryName = "IW29_20261202_20261204T221000_WITA_abcdefabcdee.xlsx";
+    const old = await commit(await prepare(recoveryFile, recoveryName), recoveryFile, recoveryName, true);
+    assert.deepEqual([old.counts.eligible, old.counts.skipped], [1, 1]);
+    assert.equal((await totals("pilot")).summary.count, 1);
+    const recovered = await commit(await prepare(recoveryFile, recoveryName), recoveryFile, recoveryName);
+    assert.equal(recovered.id, old.id);
+    assert.equal(recovered.reprocessed, true);
+    assert.deepEqual([recovered.counts.eligible, recovered.counts.skipped], [2, 0]);
+    assert.deepEqual((await totals("pilot")).summary, { count: 2, liters: 26.5, cost: 265000 });
+    const replay = await commit(await prepare(recoveryFile, recoveryName), recoveryFile, recoveryName);
+    assert.equal(replay.already, true);
+    assert.equal(replay.reprocessed, undefined);
+    assert.deepEqual((await totals("pilot")).summary, { count: 2, liters: 26.5, cost: 265000 });
     await db.exec("reset role; set role authenticated");
     await assert.rejects(db.query("select * from public.iw29_candidates"), /permission denied/);
     await assert.rejects(db.query("select public.iw29_commit_import(null,null,null,null,null,null)"), /permission denied/);

@@ -111,6 +111,8 @@ function checkArchive(bytes) {
   });
 }
 
+const ELIGIBLE_SYSTEM_STATUS = new Set(["NOPR ORAS", "NOCO ORAS"]);
+
 export async function parseWorkbook(bytes) {
   if (!bytes.length || bytes.length > MAX_BYTES) throw new InvalidWorkbook("Ukuran XLSX maksimal 10 MiB.");
   let sheets;
@@ -139,7 +141,7 @@ export async function parseWorkbook(bytes) {
         const values = data[item];
         if (!values.some((value) => clean(value))) continue;
         if (++read > MAX_ROWS) throw new InvalidWorkbook("Satu file boleh memuat sampai 15.000 baris IW29.");
-        if (clean(values[statusColumn]).toUpperCase() !== "NOPR ORAS") continue;
+        if (!ELIGIBLE_SYSTEM_STATUS.has(clean(values[statusColumn]).toUpperCase())) continue;
         const normalized = normalize(item + 1, columns.map((column) => values[column]));
         if (Object.values(normalized.data).some((value) => typeof value === "string" && value.length > 4000)
           || normalized.notif.length > 4000) throw new InvalidWorkbook("Ada isi kolom IW29 melebihi 4.000 karakter.");
