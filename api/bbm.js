@@ -27,50 +27,17 @@ function daysInMonth(month) {
 
 const round6 = (n) => Math.round((Number(n) || 0) * 1e6) / 1e6;
 
-async function fetchLaneRowsInRange(db, source, lane, start, end, filters, columns) {
+async function fetchRealizationsInRange(db, source, start, end, filters, columns) {
   if (typeof db?.from !== "function") return [];
-  const applyFilters = (q) => {
-    if (filters.dept) q = q.eq("dept", filters.dept);
-    if (filters.fuel) q = q.eq("fuel", filters.fuel);
-    if (filters.category) q = q.eq("category", filters.category);
-    return q;
-  };
-  let rows = [];
-  if (lane === "sheets" || lane === "combined") {
-    const current = checked(await db.from("bbm_sheet_current").select("sync_id").eq("source", source).maybeSingle());
-    if (current?.sync_id) {
-      rows = await fetchPagedRows(() => applyFilters(
-        db.from("bbm_sheet_rows")
-          .select(columns.sheets)
-          .eq("sync_id", current.sync_id)
-          .gte("day", start)
-          .lt("day", end)
-          .order("day", { ascending: false })
-          .order("sheet_row", { ascending: false })
-      ));
-    }
-  }
-  if (lane === "pilot" || lane === "combined") {
-    const pilotRows = await fetchPagedRows(() => applyFilters(
-      db.from("bbm_realizations")
-        .select(columns.pilot)
-        .eq("source", source)
-        .gte("day", start)
-        .lt("day", end)
-        .order("day", { ascending: false })
-        .order("id", { ascending: false })
-    ));
-    if (lane === "pilot") rows = pilotRows;
-    else {
-      const seenNotif = new Set(rows.map((r) => r.notif).filter(Boolean));
-      const seenOrder = new Set(rows.map((r) => r.sap_order).filter(Boolean));
-      for (const r of pilotRows) {
-        if (seenNotif.has(r.notif) || (r.sap_order && seenOrder.has(r.sap_order))) continue;
-        rows.push(r);
-      }
-    }
-  }
-  return rows;
+  return fetchPagedRows(() => {
+    let query = db.from("bbm_realizations").select(columns).eq("source", source)
+      .gte("day", start).lt("day", end)
+      .order("day", { ascending: false }).order("id", { ascending: false });
+    if (filters.dept) query = query.eq("dept", filters.dept);
+    if (filters.fuel) query = query.eq("fuel", filters.fuel);
+    if (filters.category) query = query.eq("category", filters.category);
+    return query;
+  });
 }
 
 export function buildDailyReportPayload(allRows, day, baseMeta = {}) {
@@ -315,26 +282,15 @@ export function buildDailyReportPayload(allRows, day, baseMeta = {}) {
   };
 }
 
-async function aggregateTopVehicles(db, source, lane, month, filters) {
+async function aggregateTopVehicles(db, source, month, filters) {
   if (typeof db?.from !== "function") return [];
   const start = month + "-01";
   const end = nextMonthStart(month);
-  let query;
-  if (lane === "sheets") {
-    const current = checked(await db.from("bbm_sheet_current").select("sync_id").eq("source", source).maybeSingle());
-    if (!current?.sync_id) return [];
-    query = db.from("bbm_sheet_rows")
-      .select("plate,liters,cost,fuel,dept,unit")
-      .eq("sync_id", current.sync_id)
-      .gte("day", start)
-      .lt("day", end);
-  } else {
-    query = db.from("bbm_realizations")
-      .select("plate,liters,cost,fuel,dept,unit")
-      .eq("source", source)
-      .gte("day", start)
-      .lt("day", end);
-  }
+  let query = db.from("bbm_realizations")
+    .select("plate,liters,cost,fuel,dept,unit")
+    .eq("source", source)
+    .gte("day", start)
+    .lt("day", end);
   if (filters.dept) query = query.eq("dept", filters.dept);
   if (filters.fuel) query = query.eq("fuel", filters.fuel);
   if (filters.category) query = query.eq("category", filters.category);
@@ -383,49 +339,10 @@ async function fetchPagedRows(buildQuery) {
   return all;
 }
 
-async function aggregateDepartmentsYtd(db, source, lane, month, filters) {
-  if (typeof db?.from !== "function") return [];
+async function aggregateDepartmentsYtd(db, source, month, filters) {
   const start = month.slice(0, 4) + "-01-01";
   const end = nextMonthStart(month);
-  let rows = [];
-  const applyFilters = (q) => {
-    if (filters.dept) q = q.eq("dept", filters.dept);
-    if (filters.fuel) q = q.eq("fuel", filters.fuel);
-    if (filters.category) q = q.eq("category", filters.category);
-    return q;
-  };
-  if (lane === "sheets" || lane === "combined") {
-    const current = checked(await db.from("bbm_sheet_current").select("sync_id").eq("source", source).maybeSingle());
-    if (current?.sync_id) {
-      rows = await fetchPagedRows(() => applyFilters(
-        db.from("bbm_sheet_rows")
-          .select("dept,liters,cost,notif,sap_order")
-          .eq("sync_id", current.sync_id)
-          .gte("day", start)
-          .lt("day", end)
-          .order("sheet_row", { ascending: true })
-      ));
-    }
-  }
-  if (lane === "pilot" || lane === "combined") {
-    const pilotRows = await fetchPagedRows(() => applyFilters(
-      db.from("bbm_realizations")
-        .select("dept,liters,cost,notif,sap_order")
-        .eq("source", source)
-        .gte("day", start)
-        .lt("day", end)
-        .order("day", { ascending: true })
-    ));
-    if (lane === "pilot") rows = pilotRows;
-    else {
-      const seenNotif = new Set(rows.map((r) => r.notif).filter(Boolean));
-      const seenOrder = new Set(rows.map((r) => r.sap_order).filter(Boolean));
-      for (const r of pilotRows) {
-        if (seenNotif.has(r.notif) || (r.sap_order && seenOrder.has(r.sap_order))) continue;
-        rows.push(r);
-      }
-    }
-  }
+  const rows = await fetchRealizationsInRange(db, source, start, end, filters, "dept,liters,cost");
   const map = new Map();
   for (const row of rows) {
     const name = (row.dept ?? "").trim();
@@ -511,12 +428,13 @@ export async function getReport(req, res, db, source, role, userId, workflowAdmi
     return res.status(200).json({ ...snapshot, costCenterUnit, costCenterDept: unit?.dept ?? null, today: DAY_WITA.format(new Date()), role });
   }
   if (view !== "report") throw new HttpError(400, "Tampilan BBM tidak dikenal.");
-  const lane = search.get("lane") ?? "sheets";
+  if (search.has("lane") && search.get("lane") !== "pilot") {
+    throw new HttpError(400, "Sumber laporan BBM yang tersedia adalah Supabase.");
+  }
   const rawDay = (search.get("day") ?? "").trim();
   const month = rawDay ? rawDay.slice(0, 7) : (search.get("month") ?? DAY_WITA.format(new Date()).slice(0, 7));
   const page = search.get("page") ?? "0";
-  if (!["combined", "sheets", "pilot"].includes(lane)
-    || (rawDay && !validDay(rawDay))
+  if ((rawDay && !validDay(rawDay))
     || !MONTH.test(month)
     || !/^\d{1,5}$/.test(page)) {
     throw new HttpError(400, "Periode, sumber, atau halaman laporan tidak valid.");
@@ -530,17 +448,15 @@ export async function getReport(req, res, db, source, role, userId, workflowAdmi
   const params = { p_source: source, p_month: month + "-01",
     p_dept: filters.dept, p_fuel: filters.fuel, p_category: filters.category,
     p_offset: csv ? 0 : +page * PAGE, p_limit: csv ? CSV_LIMIT : (rawDay ? 1 : PAGE) };
-  const result = checked(lane === "pilot" && !csv
-    ? await db.rpc("bbm_pilot_report", params) : await db.rpc("bbm_report", { ...params, p_lane: lane }));
+  const result = checked(csv
+    ? await db.rpc("bbm_report", { ...params, p_lane: "pilot" }) : await db.rpc("bbm_pilot_report", params));
   if (rawDay && !csv) {
     const monthStart = month + "-01";
     const prevDay = shiftDay(rawDay, -1);
     const rangeStart = prevDay < monthStart ? prevDay : monthStart;
     const rangeEnd = nextMonthStart(month);
-    const allRows = await fetchLaneRowsInRange(db, source, lane, rangeStart, rangeEnd, filters, {
-      sheets: "legacy_id,sheet_row,day,notif,sap_order,unit,dept,category,fuel,liters,cost,plate,sap_status,origin",
-      pilot: "id,day,notif,sap_order,unit,dept,category,fuel,liters,cost,plate,sap_status,origin,status"
-    });
+    const allRows = await fetchRealizationsInRange(db, source, rangeStart, rangeEnd, filters,
+      "id,day,notif,sap_order,unit,dept,category,fuel,liters,cost,plate,sap_status,origin,status");
     return res.status(200).json(buildDailyReportPayload(allRows, rawDay, {
       capturedAt: result.capturedAt ?? null,
       overlap: result.overlap ?? 0,
@@ -556,16 +472,14 @@ export async function getReport(req, res, db, source, role, userId, workflowAdmi
       ...result.rows.map((row) => columns.map(([key]) => csvCell(row[key], key === "notif" || key === "sap_order")).join(","))];
     res.setHeader("X-BBM-Report-Summary", JSON.stringify({ ...result.summary, capturedAt: result.capturedAt ?? null }));
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
-    res.setHeader("Content-Disposition", 'attachment; filename="bbm-' + lane + '-' + month + '.csv"');
+    res.setHeader("Content-Disposition", 'attachment; filename="bbm-pilot-' + month + '.csv"');
     return res.status(200).send("\uFEFF" + lines.join("\r\n"));
   }
   const include = search.get("include") ?? "";
   const wantsDashboard = include === "vehicles" || include === "dashboard";
-  const vehicles = wantsDashboard
-    ? (lane === "combined" ? result.vehicles ?? [] : await aggregateTopVehicles(db, source, lane, month, filters))
-    : undefined;
+  const vehicles = wantsDashboard ? await aggregateTopVehicles(db, source, month, filters) : undefined;
   const departmentsYtd = wantsDashboard
-    ? (Array.isArray(result.departmentsYtd) ? result.departmentsYtd : await aggregateDepartmentsYtd(db, source, lane, month, filters))
+    ? (Array.isArray(result.departmentsYtd) ? result.departmentsYtd : await aggregateDepartmentsYtd(db, source, month, filters))
     : result.departmentsYtd;
   return res.status(200).json({
     ...result,

@@ -26,11 +26,11 @@ Reviewer dapat memilih **Batalkan antrean** pada baris **Antrean ekspor**, terma
 
 ## Realisasi dan Laporan BBM
 
-Laporan historis membaca salinan Google Sheets yang diaktifkan di Supabase setelah rekonsiliasi. Google Sheets tetap melayani realisasi yang sedang berjalan. Form dan laporan Pilot Supabase memakai transaksi yang ditetapkan khusus untuk pilot. Operator memilih **Input penyaluran manual** dari tab **Kandidat SAP** di IW29. Admin Sarana BBM memakai modal **Proses notifikasi** untuk penugasan, penyaluran, odometer, dan pelengkapan SAP. **Laporan BBM** menyediakan ringkasan, rincian, dan unduhan CSV. Simpan penyaluran di satu jalur.
+**Dashboard** dan **Laporan BBM** membaca transaksi Supabase dari impor SAP dan pencatatan langsung. Operator memilih **Input penyaluran manual** dari tab **Kandidat SAP** di IW29. Admin Sarana BBM memakai **Proses notifikasi** untuk penugasan, penyaluran, odometer, dan pelengkapan SAP.
 
 Di **IW29 → Kandidat SAP**, Admin Sarana BBM membuka **Pipeline** untuk memantau tahap operasional. Jumlah pada filter dihitung berdasarkan seluruh hasil pencarian dalam cakupan SAP yang dipilih. Notifikasi aktif dapat muncul di **Perlu tindakan** saat masih ada bacaan atau data SAP yang perlu dilengkapi. **Daftar SAP** menampilkan pandangan kandidat biasa. Terapkan migrasi `20261207062935_iw29_pipeline.sql` sebelum menjalankan versi yang memuat Pipeline.
 
-Ringkasan, tren GM, perbandingan unit kerja dan unduhan CSV tersedia per bulan serta filter. Lihat docs/PANDUAN-BBM-SUPABASE.md di paket sumber Windows untuk prosedur salinan dan rekonsiliasi.
+Ringkasan, tren GM, perbandingan unit kerja dan unduhan CSV tersedia per bulan serta filter.
 
 ## Administrasi data
 
@@ -50,17 +50,9 @@ Buka **Arsip** dan klik **Pulihkan** untuk mengembalikan data ke daftar aktif. A
 
 ### Impor ulang dan rekonsiliasi
 
-Terapkan migrasi `20261207160254_admin_sheet_refresh.sql` untuk mengaktifkan penyegaran salinan Sheets dari **Administrasi → Impor ulang**.
+Dari **Administrasi → Impor ulang → Buka Ekspor SAP**, Reviewer meminta ekspor IW29 lewat Pendamping Windows atau mengunggah XLSX asli. Gunakan tanda terima untuk memeriksa jumlah kandidat, revisi, dan baris identik.
 
-- Dari **Buka Ekspor SAP**, Reviewer meminta ekspor IW29 lewat Pendamping Windows atau mengunggah XLSX asli. Gunakan tanda terima untuk memeriksa jumlah kandidat, revisi, dan baris identik.
-- Untuk **Segarkan salinan Google Sheets**, ambil snapshot JSON pada PC yang sudah terhubung ke workbook BBM. Dari folder SAP-AUTO Portable, jalankan:
-
-  ```powershell
-  $snapshotPath = ".\bbm-snapshot-$(Get-Date -Format yyyyMMdd-HHmmss).json"
-  .\runtime\python\python.exe -B .\sap_bbm_snapshot.py $snapshotPath
-  ```
-
-- Pilih JSON, tekan **Periksa snapshot**, dan bandingkan jumlah transaksi, liter, dan rupiah per bulan dengan salinan aktif. Tinjau benturan nomor notifikasi atau order dengan realisasi pilot. Tekan **Aktifkan salinan** setelah pemeriksaan. Jika salinan aktif atau jumlah benturan berubah, periksa ulang sebelum mencoba lagi. Simpan file snapshot di lokasi terbatas.
+Terapkan migrasi `20261210121000_bbm_retire_operational_sheets.sql` sebelum menerbitkan versi ini. Migrasi menghentikan pencocokan operasional dengan arsip Google Sheets. Katalog acuan yang sudah tersimpan di Supabase tetap tersedia untuk penyaluran dan tarif historis. Google Sheets disiapkan terpisah untuk pencadangan satu arah dari Supabase. Pemulihan penuh juga memerlukan dump Postgres dan salinan objek Storage.
 
 ## Pengguna dan akses
 

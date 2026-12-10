@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { format, stamp, formatValue, cellValue, summaryFormat, send, Pick } from "./bbm-client.jsx";
+import { format, formatValue, cellValue, summaryFormat, send, Pick } from "./bbm-client.jsx";
 import { FioriIcon, MessageStrip, ObjectStatus } from "./FioriUI.jsx";
 
 const statusTones = {
@@ -83,10 +83,6 @@ const signedPercent = new Intl.NumberFormat("id-ID", { style: "percent", maximum
 const monthName = (month) => monthFormat.format(new Date(month + "-01T00:00:00Z"));
 const emptyFilters = (month) => ({ month, dept: "", fuel: "", category: "" });
 
-function monthFor(lane, master) {
-  return (lane === "sheets" ? master.report_month ?? master.today : master.today).slice(0, 7);
-}
-
 function Metrics({ report, month }) {
   const totalUnits = report.units.at(-1);
   const previous = totalUnits?.name === "TOTAL PERIODE" ? totalUnits : {};
@@ -163,7 +159,7 @@ function TripReference({ row }) {
   </details>;
 }
 
-function ReportTable({ view, report, lane, page, setPage }) {
+function ReportTable({ view, report, page, setPage }) {
   const caption = reports[view].heading;
   if (view === "departments") {
     const rows = report.departments.map((row) => ({
@@ -184,11 +180,11 @@ function ReportTable({ view, report, lane, page, setPage }) {
     const rows = footer ? report.units.slice(0, -1) : report.units;
     return <Table caption={caption} columns={periodCols} rows={rows} footer={footer} />;
   }
-  const columns = lane === "pilot" ? [...transactionCols, ["odometer", "Odometer"]] : transactionCols;
+  const columns = [...transactionCols, ["odometer", "Odometer"]];
   return <>
     <Table caption={caption} columns={columns} wide
       rows={report.rows.map((row, index) => ({ ...row, listKey: row.id + "-" + index,
-        odometer: lane === "pilot" ? <TripReference row={row} /> : undefined }))} />
+        odometer: <TripReference row={row} /> }))} />
     {(page > 0 || report.more) && <nav className="paging" aria-label="Halaman rincian transaksi">
       <button type="button" className="secondary" disabled={!page} onClick={() => setPage(page - 1)}>Sebelumnya</button>
       <span className="paging-label" aria-live="polite">Halaman {page + 1}</span>
@@ -200,10 +196,8 @@ function ReportTable({ view, report, lane, page, setPage }) {
 export default function Bbm({ session, initialContext, revision }) {
   const [master, setMaster] = useState(null);
   const [masterAttempt, setMasterAttempt] = useState(0);
-  const [lane, setLane] = useState(initialContext?.lane ?? "pilot");
   const [view, setView] = useState(initialContext?.view ?? "departments");
-  const [applied, setApplied] = useState(() => (initialContext?.lane && initialContext?.filters?.month
-    ? { [initialContext.lane]: initialContext.filters } : {}));
+  const [applied, setApplied] = useState(() => initialContext?.filters?.month ? initialContext.filters : null);
   const [page, setPage] = useState(0);
   const [current, setCurrent] = useState(null);
   const [download, setDownload] = useState(null);
@@ -211,25 +205,21 @@ export default function Bbm({ session, initialContext, revision }) {
 
   useEffect(() => {
     if (!initialContext?.key) return;
-    if (initialContext.lane) setLane(initialContext.lane);
     if (initialContext.view) setView(initialContext.view);
-    if (initialContext.lane && initialContext.filters?.month) {
-      setApplied((old) => ({ ...old, [initialContext.lane]: initialContext.filters }));
-    }
+    if (initialContext.filters?.month) setApplied(initialContext.filters);
     setCurrent(null);
     setPage(0);
   }, [initialContext?.key]);
 
-  const defaultMonth = master?.today ? monthFor(lane, master) : "";
-  const filters = applied[lane] ?? emptyFilters(defaultMonth);
+  const defaultMonth = master?.today ? master.today.slice(0, 7) : "";
+  const filters = applied ?? emptyFilters(defaultMonth);
 
-  const reportQuery = new URLSearchParams({ lane, ...filters }).toString();
+  const reportQuery = new URLSearchParams(filters).toString();
   const params = reportQuery + "&page=" + page;
   const key = revision + ":" + nonce + ":" + params;
   const report = current?.key === key ? current.data : null;
   const error = current?.key === key ? current.error : "";
-  const options = current?.lane === lane ? current.data ?? current.options : null;
-  const capturedAt = lane === "sheets" ? (report?.capturedAt ?? master?.captured_at) : null;
+  const options = current?.data ?? current?.options;
   const exportError = download?.query === reportQuery ? download.error : "";
 
   useEffect(() => {
@@ -244,23 +234,16 @@ export default function Bbm({ session, initialContext, revision }) {
     if (!filters.month) return;
     let active = true;
     send(session, params).then((response) => response.json()).then((values) => {
-      if (active) setCurrent({ key, lane, data: values });
+      if (active) setCurrent({ key, data: values });
     }).catch((cause) => {
-      if (active) setCurrent((old) => ({ key, lane, error: cause.message, options: old?.data ?? old?.options }));
+      if (active) setCurrent((old) => ({ key, error: cause.message, options: old?.data ?? old?.options }));
     });
     return () => { active = false; };
-  }, [session, filters.month, lane, params, key]);
+  }, [session, filters.month, params, key]);
 
   function applyFilters(values) {
     setPage(0);
-    setApplied((old) => ({ ...old, [lane]: values }));
-  }
-
-  function switchLane(next) {
-    if (next === lane) return;
-    setLane(next);
-    setCurrent(null);
-    setPage(0);
+    setApplied(values);
   }
 
   async function exportCsv() {
@@ -272,14 +255,14 @@ export default function Bbm({ session, initialContext, revision }) {
       if (!manifest) throw new Error("Ringkasan CSV belum tersedia. Muat ulang halaman sebelum mengunduh.");
       const exported = JSON.parse(manifest);
       const totalsChanged = ["count", "liters", "cost"].some((key) => exported[key] !== report.summary[key]);
-      if (totalsChanged || (lane !== "pilot" && exported.capturedAt !== (report.capturedAt ?? null))) {
+      if (totalsChanged) {
         setNonce((old) => old + 1);
         throw new Error("Data laporan berubah. Laporan dimuat ulang. Unduh kembali setelah angka diperbarui.");
       }
       const url = URL.createObjectURL(await response.blob());
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = "bbm-" + lane + "-" + filters.month + ".csv";
+      anchor.download = "bbm-pilot-" + filters.month + ".csv";
       anchor.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       setDownload(null);
@@ -292,9 +275,7 @@ export default function Bbm({ session, initialContext, revision }) {
         <div className="fiori-header-top">
           <div>
             <h1 id="bbm-title">Laporan BBM</h1>
-            <p className="page-subtitle">{lane === "sheets"
-              ? "Google Sheets menjadi sumber realisasi harian. Salinan ini dapat dibaca dan diunduh."
-              : "Laporan BBM dari impor SAP dan pencatatan langsung di Pilot Supabase."}</p>
+            <p className="page-subtitle">Laporan BBM dari impor SAP dan pencatatan langsung di Supabase.</p>
           </div>
           <div className="fiori-header-actions">
             <button type="button" className="secondary bbm-download" disabled={download?.busy || !report?.summary.count} onClick={exportCsv}>
@@ -305,22 +286,7 @@ export default function Bbm({ session, initialContext, revision }) {
         </div>
         {exportError && <MessageStrip tone="negative" role="alert" className="bbm-export-error">{exportError}</MessageStrip>}
         <div className="bbm-source-row">
-          <span className="bbm-source-label">Sumber data</span>
-          <nav className="segmented-control bbm-source-picker" aria-label="Sumber laporan BBM">
-            <button type="button" aria-pressed={lane === "sheets"} onClick={() => switchLane("sheets")}>
-              <FioriIcon name="sheet" size={15} />
-              <span>Salinan Google Sheets</span>
-            </button>
-            <button type="button" aria-pressed={lane === "pilot"} onClick={() => switchLane("pilot")}>
-              <FioriIcon name="database" size={15} />
-              <span>Pilot Supabase</span>
-            </button>
-          </nav>
-          {lane === "sheets" && capturedAt && <span className="bbm-snapshot">
-            <FioriIcon name="clock" size={15} />
-            <span>Salinan Sheets {stamp.format(new Date(capturedAt))} WITA</span>
-          </span>}
-          {lane === "pilot" && <ObjectStatus tone="info" subtle className="bbm-snapshot-status">Data langsung Pilot Supabase</ObjectStatus>}
+          <ObjectStatus tone="info" subtle>Data langsung Supabase</ObjectStatus>
         </div>
       </div>
     </div>
@@ -335,11 +301,7 @@ export default function Bbm({ session, initialContext, revision }) {
         <p role="status">Memuat sumber data BBM…</p>
         <div className="loading-lines" aria-hidden="true"><span /><span /></div>
       </div>}
-      {master && !master.error && !master.catalog && <MessageStrip tone="info">Salinan master Google Sheets belum tersedia.</MessageStrip>}
-      {report?.overlap > 0 && <MessageStrip tone="critical" role="alert" title="Potensi duplikasi data pilot">
-        {report.overlap} transaksi pilot berbagi notifikasi atau order dengan salinan terbaru. Periksa sebelum rekonsiliasi.
-      </MessageStrip>}
-      {filters.month && <ReportFilters key={lane + ":" + (initialContext?.key ?? "")} initial={filters}
+      {filters.month && <ReportFilters key={initialContext?.key ?? ""} initial={filters}
         defaultMonth={defaultMonth || filters.month} options={options} onApply={applyFilters} />}
       {report && <Metrics report={report} month={filters.month} />}
       {report?.summary.unpriced > 0 && <MessageStrip tone="info" title="Tarif historis belum lengkap">
@@ -366,7 +328,7 @@ export default function Bbm({ session, initialContext, revision }) {
             <p role="status">Memuat laporan BBM…</p>
             <div className="loading-lines" aria-hidden="true"><span /><span /><span /></div>
           </div>}
-          {report && <ReportTable view={view} report={report} lane={lane} page={page} setPage={setPage} />}
+          {report && <ReportTable view={view} report={report} page={page} setPage={setPage} />}
         </div>
       </section>}
     </div>

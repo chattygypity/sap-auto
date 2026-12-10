@@ -3,6 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import { adminDataRequest } from "../api/admin-data.js";
+import { adminSheetRefresh } from "../server/admin-sheet-refresh.js";
 
 const folder = new URL("../supabase/migrations/", import.meta.url);
 const id = (n) => "00000000-0000-4000-8000-" + String(n).padStart(12, "0");
@@ -102,9 +103,10 @@ test("impor snapshot Sheets memeriksa ringkasan dan versi aktif sebelum aktivasi
       }
     };
 
-    const post = (body, actor = admin, dataset = source) => adminDataRequest({
+    const request = (body, actor) => adminDataRequest({
       method: "POST", url: "/api/admin-data", body, headers: actor ? { authorization: "Bearer " + actor } : {}
-    }, db, dataset);
+    }, db, source);
+    const post = (body, actor = admin, dataset = source) => adminSheetRefresh(db, dataset, actor, body);
     const prepare = async (file) => {
       const blob = new Blob([JSON.stringify(file)], { type: "application/json" });
       const upload = await post({ action: "sheetsPrepare", size: blob.size });
@@ -116,7 +118,10 @@ test("impor snapshot Sheets memeriksa ringkasan dan versi aktif sebelum aktivasi
       currentId: preview.currentId, overlap: preview.overlap });
     const current = async () => (await sql.query("select sync_id from public.bbm_sheet_current where source=$1", [source])).rows[0].sync_id;
 
-    await assert.rejects(post({ action: "sheetsPrepare", size: 1 }, ""), { status: 401 });
+    await assert.rejects(request({ action: "sheetsPrepare", size: 1 }, ""), { status: 401 });
+    for (const action of ["sheetsPrepare", "sheetsPreview", "sheetsPublish"]) {
+      await assert.rejects(request({ action, size: 1 }, admin), { status: 400 });
+    }
     await assert.rejects(post({ action: "sheetsPrepare", size: 1 }, reader), { status: 403 });
     await assert.rejects(post({ action: "sheetsPrepare", size: 1 }, admin, "other"), { status: 403 });
     await assert.rejects(post({ action: "sheetsPrepare", size: 10485761 }), { status: 400 });

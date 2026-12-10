@@ -293,7 +293,7 @@ test("penugasan, pemulihan unggah foto privat, tinjauan, dan tautan BBM terverif
     assert.deepEqual(initialPipeline.counts, { ALL: 6, NEW: 0, WAITING: 0, ACTIVE: 0, ACTION: 4, DONE: 2 });
     assert.equal(initialPipeline.rows.length, 1);
     assert.equal(initialPipeline.more, true);
-    assert.equal((await pipeline("DONE", { p_notif: notifications[5] })).rows[0].fuel_status, "SHEETS");
+    assert.equal((await pipeline("DONE", { p_notif: notifications[5] })).rows[0].fuel_status, "TERCATAT");
     async function workflow(actor, args) {
       const reply = await rpc("bbm_process_request", { p_source: source, p_actor: actor, p_args: args });
       if (reply.error) throw reply.error;

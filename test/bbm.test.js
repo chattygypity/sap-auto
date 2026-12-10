@@ -61,7 +61,6 @@ test("salinan lengkap, laporan historis, penyaluran pilot, dan pelengkapan SAP",
     assert.equal(old.rows[0].notif,"00000001");
 
     await assert.rejects(post(outsider,"manual",{...record,requestId:id(5)}), /Peran/);
-    await assert.rejects(post(operator,"manual",{...record,requestId:id(6),order:"0000001"}), /salinan Google Sheets/);
     const live = await post(operator,"manual",{...record,requestId:id(5)});
     assert.equal(live.cost,18518);
     assert.equal((await post(operator,"manual",{...record,requestId:id(5)})).id,live.id);
@@ -83,7 +82,10 @@ test("salinan lengkap, laporan historis, penyaluran pilot, dan pelengkapan SAP",
     const pilot = await report("pilot");
     assert.deepEqual(pilot.summary,{count:2,liters:4.5,cost:55553});
     assert.deepEqual((await report("sheets")).summary,old.summary);
-    for (const lane of ["sheets", "pilot"]) {
+    {
+      const lane = "pilot";
+      await assert.rejects(getReport({ url: "/api/bbm?lane=sheets&month=2026-11" }, {}, {}, source, "reviewer"),
+        /Sumber laporan BBM yang tersedia adalah Supabase/);
       const rpc = async (fn, args) => {
         const params = [args.p_source, args.p_month, args.p_dept, args.p_fuel, args.p_category, args.p_offset, args.p_limit];
         assert.equal(fn, args.p_lane ? "bbm_report" : "bbm_pilot_report");
@@ -107,11 +109,9 @@ test("salinan lengkap, laporan historis, penyaluran pilot, dan pelengkapan SAP",
       const filtered = await read();
       const csv = await read("&format=csv");
       const details = filtered.body.rows.find((value) => value.id === live.id);
-      if (lane === "pilot") {
-        assert.equal(details.odo_start, 20);
-        assert.equal(details.odo_end, 25);
-        assert.equal(details.odo_trip_id, null);
-      } else assert.ok(filtered.body.rows.every((value) => !Object.hasOwn(value, "odo_start")));
+      assert.equal(details.odo_start, 20);
+      assert.equal(details.odo_end, 25);
+      assert.equal(details.odo_trip_id, null);
       const [header, ...data] = csv.body.trimStart().split("\r\n");
       assert.match(header, /"Liter","Biaya Rp"/);
       assert.equal(data.length, filtered.body.summary.count);
@@ -124,6 +124,17 @@ test("salinan lengkap, laporan historis, penyaluran pilot, dan pelengkapan SAP",
       assert.deepEqual(JSON.parse(csv.headers.get("X-BBM-Report-Summary")),
         { ...totals, capturedAt: filtered.body.capturedAt });
     }
+    const fromHistoricalCopy = await post(operator,"manual",{
+      ...record,requestId:id(6),notif:"00000091",order:"0000001"
+    });
+    const orderInPilot = await db.query("select sap_order from public.bbm_realizations where id=$1",[fromHistoricalCopy.id]);
+    assert.deepEqual(orderInPilot.rows,[{sap_order:"0000001"}]);
+    assert.deepEqual((await report("sheets")).summary,old.summary);
+    assert.equal((await report("pilot")).summary.count,pilot.summary.count+1);
+    await assert.rejects(post(operator,"manual",{
+      ...record,requestId:id(7),notif:"00000092",order:"0000001"
+    }),/Supabase/);
+
     await db.exec("reset role; set role authenticated");
     await assert.rejects(db.query("select * from public.bbm_realizations"), /permission denied/);
     await assert.rejects(db.query("select public.bbm_report(null,null,null,null,null,null,null,null)"), /permission denied/);

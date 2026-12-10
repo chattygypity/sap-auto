@@ -67,11 +67,6 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
     const pipelineQueries = [];
     let staleCsv = false;
     let archive = null;
-    let sheetUploaded = false;
-    let sheetPreviewed = false;
-    let sheetPublished = false;
-    const sheetDraft = "00000000-0000-4000-8000-000000000051";
-    const oldSheet = "00000000-0000-4000-8000-000000000052";
     const poolDriver = "00000000-0000-4000-8000-000000000011";
     let workflow = { requestType: null, suggestedRequestType: bbmOnly ? "BBM_ONLY" : "POOL", realized: completed, drivers: [{ id: poolDriver, name: trip.driver }],
       vehicles: [{ id: trip.vehicleId, plate: trip.plate }] };
@@ -82,14 +77,6 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
     window.URL.createObjectURL = () => "blob:csv-fixture";
     window.URL.revokeObjectURL = () => {};
     window.HTMLAnchorElement.prototype.click = function () { downloads.push(this.download); };
-    window.testSignedUpload = async (bucket, path, token, blob) => {
-      assert.equal(bucket, "bbm-snapshot-private");
-      assert.equal(path, sheetDraft + ".json");
-      assert.equal(token, "signed-test");
-      assert.equal(blob.type, "application/json");
-      sheetUploaded = true;
-      return {};
-    };
     window.fetch = async (path, options) => {
       const request = new URL(path, window.location.href);
       const query = request.searchParams;
@@ -97,24 +84,6 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
         assert.equal(options.headers.Authorization, "Bearer session-test");
         if (options.method === "POST") {
           const action = JSON.parse(options.body);
-          if (action.action === "sheetsPrepare") {
-            assert.ok(action.size > 0);
-            return Response.json({ id: sheetDraft, path: sheetDraft + ".json", token: "signed-test" });
-          }
-          if (action.action === "sheetsPreview" || action.action === "sheetsPublish") {
-            assert.equal(action.id, sheetDraft);
-            assert.equal(sheetUploaded, true);
-            if (action.action === "sheetsPublish") {
-              assert.equal(sheetPreviewed, true);
-              assert.equal(action.currentId, oldSheet);
-              assert.equal(action.overlap, 1);
-              sheetPublished = true;
-            }
-            sheetPreviewed = true;
-            return Response.json({ id: sheetDraft, capturedAt: "2026-12-07T04:00:00Z", rows: 2, currentId: oldSheet,
-              currentCapturedAt: "2026-12-06T04:00:00Z", currentRows: 1, active: sheetPublished, overlap: 1,
-              periods: [{ period: "2026-12", incoming: [2, "22", "200000"], current: [1, "10", "100000"] }] });
-          }
           if (action.action === "archive") {
             assert.equal(action.id, trip.id);
             assert.equal(action.demo, true);
@@ -297,8 +266,8 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
     assert.equal(logs.pipelineQueries.at(-1).page, "0");
     await until(() => window.document.querySelector(".pipeline-table"));
     button("Laporan BBM").click();
-    await until(() => button("Pilot Supabase"));
-    assert.equal(button("Pilot Supabase").getAttribute("aria-pressed"), "true");
+    await until(() => window.document.querySelector(".bbm")?.textContent.includes("Data langsung Supabase"));
+    assert.equal(button("Salinan Google Sheets"), undefined);
     assert.equal(button("Realisasi BBM"), undefined);
     button("Rincian transaksi").click();
     await until(() => window.document.querySelector(".bbm-odo-reference code"));
@@ -307,20 +276,18 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
     assert.equal(window.document.querySelector(".bbm-odo-reference code").textContent, trip.id);
     assert.match(window.document.querySelector(".bbm-odo-reference").textContent, /Revisi 4/);
 
-    button("Salinan Google Sheets").click();
-    await until(() => window.document.querySelector(".bbm-filters input")?.value === "2026-11"
-      && window.document.querySelector(".bbm-filters select[name=dept] option[value=Operasi]"));
     const dept = window.document.querySelector(".bbm-filters select[name=dept]");
     dept.value = "Operasi";
     dept.dispatchEvent(new window.Event("change", { bubbles: true }));
     button("Terapkan filter").click();
-    await until(() => logs.requests.some((entry) => entry.lane === "sheets" && entry.dept === "Operasi")
+    await until(() => logs.requests.some((entry) => entry.dept === "Operasi")
       && button("Unduh rincian CSV") && !button("Unduh rincian CSV").disabled);
     button("Unduh rincian CSV").click();
     await until(() => logs.downloads.length === 1);
-    assert.equal(logs.downloads[0], "bbm-sheets-2026-11.csv");
+    assert.equal(logs.downloads[0], "bbm-pilot-2026-12.csv");
     const csv = logs.requests.findLast((entry) => entry.format === "csv");
-    const applied = logs.requests.findLast((entry) => !entry.format && entry.lane === "sheets");
+    const applied = logs.requests.findLast((entry) => !entry.format && entry.dept === "Operasi");
+    assert.equal(applied.lane, undefined);
     assert.deepEqual(csv, { ...Object.fromEntries(Object.entries(applied).filter(([key]) => key !== "page")), format: "csv" });
 
     logs.drift();
@@ -328,11 +295,6 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
     button("Unduh rincian CSV").click();
     await until(() => window.document.body.textContent.includes("Data laporan berubah."));
     assert.equal(logs.downloads.length, 1);
-
-    button("Pilot Supabase").click();
-    await until(() => window.document.querySelector(".bbm-filters input")?.value === "2026-12" && window.document.querySelector(".bbm-table tbody"));
-    button("Salinan Google Sheets").click();
-    await until(() => window.document.querySelector(".bbm-filters select[name=dept]")?.value === "Operasi");
     assert.equal(window.document.querySelector(".bbm input[name=notif], .bbm button[aria-label*=Proses]"), null);
   });
 
@@ -390,8 +352,8 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
     button("Tutup").click();
     await until(() => !window.document.querySelector("dialog[open]"));
     button("Laporan BBM").click();
-    await until(() => button("Pilot Supabase"));
-    button("Pilot Supabase").click();
+    await until(() => window.document.querySelector(".bbm")?.textContent.includes("Data langsung Supabase"));
+    assert.equal(button("Salinan Google Sheets"), undefined);
     button("Rincian transaksi").click();
     await until(() => window.document.querySelector(".bbm-table tbody"));
     assert.equal(button("Lengkapi SAP"), undefined);
@@ -449,24 +411,10 @@ test("operasi BBM, filter CSV, dan navigasi Administrasi mengikuti hak akses", a
     assert.match(window.document.querySelector(".admin-data-panel").textContent, /Pulihkan bukti/);
 
     button("Impor ulang").click();
-    await until(() => button("Periksa snapshot"));
+    await until(() => window.document.querySelector("#reimport-sap"));
     assert.equal(button("Buka Ekspor SAP"), undefined);
-    assert.equal(button("Aktifkan salinan"), undefined);
-    const file = window.document.querySelector("#reimport-sheets + p + form input");
-    Object.defineProperty(file, "files", {
-      value: [new window.File(['{"catalog":{}}'], "uji.json", { type: "application/json" })]
-    });
-    file.dispatchEvent(new window.Event("change", { bubbles: true }));
-    await until(() => !button("Periksa snapshot").disabled);
-    button("Periksa snapshot").click();
-    await until(() => button("Aktifkan salinan"));
-    assert.match(window.document.querySelector(".admin-sheet-table").textContent, /Rekonsiliasi per bulan/);
-    assert.match(window.document.querySelector('[aria-labelledby="reimport-sheets"]').textContent, /Benturan dengan Supabase/);
-    button("Aktifkan salinan").click();
-    await until(() => button("Aktifkan"));
-    button("Aktifkan").click();
-    await until(() => window.document.body.textContent.includes("Snapshot ini aktif di laporan BBM."));
-    assert.equal(window.localStorage.getItem("bbm:pending-sheet-snapshot:data-admin"), null);
+    assert.equal(button("Periksa snapshot"), undefined);
+    assert.equal(window.document.querySelector("#reimport-sheets"), null);
   });
 
   await render("reviewer", async (window, button, until) => {

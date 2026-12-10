@@ -366,7 +366,7 @@ export default function Iw29({ session, revision, onRole, hidden, allowOdoRedire
           {result.data && <Pagination page={page} setPage={changePage} more={result.data.more} label="Halaman laporan IW29" />}
         </section>
         {selected && <NotificationDetail key={selected.snapshot_key} row={selected} session={session} revision={revision}
-          onRealize={selected.fuel_status === "SHEETS" && selected.request_type !== "POOL" && !selected.sap_review ? undefined : openRequest} onComplete={openCompletion}
+          onRealize={openRequest} onComplete={openCompletion}
           onClose={() => { restoreFocus.current = true; setSelected(null); }} />}
       </div>
     </div>

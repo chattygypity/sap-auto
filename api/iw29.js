@@ -2,7 +2,7 @@ import { caller, checked, HttpError, prepareImport, processUpload, RECEIPT, resp
 
 const PAGE_SIZE = 30;
 const SNAPSHOT = "snapshot_key,exported_at,row_number,notif,valid_notif,status,indication,reason,data";
-const WORK_ITEM = SNAPSHOT + ",request_type,sap_completed,sap_review,realization_status,sheets_recorded";
+const WORK_ITEM = SNAPSHOT + ",request_type,sap_completed,sap_review,realization_status";
 
 async function list(db, source, params, { userId, role, workflowAdmin }) {
   const view = params.get("view") ?? "imports";

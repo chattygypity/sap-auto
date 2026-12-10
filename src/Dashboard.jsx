@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { stamp, send } from "./bbm-client.jsx";
+import { send } from "./bbm-client.jsx";
 import { FioriIcon, MessageStrip, ObjectStatus } from "./FioriUI.jsx";
 
 const idr = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 0 });
@@ -26,7 +26,6 @@ const emptyFilters = (month, day = "", periodMode = "month") => ({
   fuel: "",
   category: ""
 });
-const monthFor = (lane, master) => (lane === "sheets" ? master.report_month ?? master.today : master.today).slice(0, 7);
 const defaultDayFor = (month, today) => {
   if (today && today.slice(0, 7) === month) return today;
   return month ? month + "-01" : (today ?? "");
@@ -1038,25 +1037,23 @@ function DailyTransactionsCard({ rows, periodLabel, onOpenRows }) {
 export default function DashboardPage({ session, ready, revision, onOpenBbm }) {
   const [master, setMaster] = useState(null);
   const [masterAttempt, setMasterAttempt] = useState(0);
-  const [lane, setLane] = useState("pilot");
-  const [applied, setApplied] = useState({});
+  const [applied, setApplied] = useState(null);
   const [current, setCurrent] = useState(null);
   const [nonce, setNonce] = useState(0);
 
-  const defaultMonth = master?.today ? monthFor(lane, master) : "";
+  const defaultMonth = master?.today ? master.today.slice(0, 7) : "";
   const defaultDay = master?.today ? defaultDayFor(defaultMonth, master.today) : "";
-  const filters = applied[lane] ?? emptyFilters(defaultMonth, defaultDay, "month");
+  const filters = applied ?? emptyFilters(defaultMonth, defaultDay, "month");
   const isDaily = filters.periodMode === "day" && Boolean(filters.day);
 
   const queryObj = isDaily
-    ? { lane, day: filters.day, dept: filters.dept, fuel: filters.fuel, category: filters.category, include: "vehicles" }
-    : { lane, month: filters.month, dept: filters.dept, fuel: filters.fuel, category: filters.category, include: "vehicles" };
+    ? { day: filters.day, dept: filters.dept, fuel: filters.fuel, category: filters.category, include: "vehicles" }
+    : { month: filters.month, dept: filters.dept, fuel: filters.fuel, category: filters.category, include: "vehicles" };
   const reportQuery = new URLSearchParams(queryObj).toString();
   const key = revision + ":" + nonce + ":" + reportQuery;
   const report = current?.key === key ? current.data : null;
   const error = current?.key === key ? current.error : "";
-  const options = current?.lane === lane ? current.data ?? current.options : null;
-  const capturedAt = lane === "sheets" ? (report?.capturedAt ?? master?.captured_at) : null;
+  const options = current?.data ?? current?.options;
 
   const periodLabel = isDaily ? dayName(filters.day) : monthName(filters.month);
   const donutSub = isDaily ? dayShortName(filters.day) : (shortMonth(filters.month) + " " + filters.month.slice(0, 4));
@@ -1074,31 +1071,24 @@ export default function DashboardPage({ session, ready, revision, onOpenBbm }) {
     if (!ready || (!isDaily && !filters.month) || (isDaily && !filters.day)) return;
     let active = true;
     send(session, reportQuery).then((response) => response.json()).then((values) => {
-      if (active) setCurrent({ key, lane, data: values });
+      if (active) setCurrent({ key, data: values });
     }).catch((cause) => {
-      if (active) setCurrent((old) => ({ key, lane, error: cause.message, options: old?.data ?? old?.options }));
+      if (active) setCurrent((old) => ({ key, error: cause.message, options: old?.data ?? old?.options }));
     });
     return () => { active = false; };
-  }, [ready, session, isDaily, filters.month, filters.day, lane, reportQuery, key]);
+  }, [ready, session, isDaily, filters.month, filters.day, reportQuery, key]);
 
   function applyFilters(values) {
-    setApplied((old) => ({ ...old, [lane]: values }));
+    setApplied(values);
   }
 
   function selectDay(nextDay) {
     applyFilters({ ...filters, periodMode: "day", day: nextDay, month: nextDay.slice(0, 7) });
   }
 
-  function switchLane(next) {
-    if (next === lane) return;
-    setLane(next);
-    setCurrent(null);
-  }
-
   function drillDown(view = "departments", overrideFilters = {}) {
     const targetMonth = isDaily ? filters.day.slice(0, 7) : filters.month;
     onOpenBbm?.({
-      lane,
       filters: { month: targetMonth, dept: filters.dept, fuel: filters.fuel, category: filters.category, ...overrideFilters },
       view
     });
@@ -1126,22 +1116,7 @@ export default function DashboardPage({ session, ready, revision, onOpenBbm }) {
           </div>
         </div>
         <div className="bbm-source-row">
-          <span className="bbm-source-label">Sumber data</span>
-          <nav className="segmented-control bbm-source-picker" aria-label="Sumber data Dashboard">
-            <button type="button" aria-pressed={lane === "sheets"} onClick={() => switchLane("sheets")}>
-              <FioriIcon name="sheet" size={15} />
-              <span>Salinan Google Sheets</span>
-            </button>
-            <button type="button" aria-pressed={lane === "pilot"} onClick={() => switchLane("pilot")}>
-              <FioriIcon name="database" size={15} />
-              <span>Pilot Supabase</span>
-            </button>
-          </nav>
-          {lane === "sheets" && capturedAt && <span className="bbm-snapshot">
-            <FioriIcon name="clock" size={15} />
-            <span>Salinan Sheets {stamp.format(new Date(capturedAt))} WITA</span>
-          </span>}
-          {lane === "pilot" && <ObjectStatus tone="info" subtle className="bbm-snapshot-status">Data langsung Pilot Supabase</ObjectStatus>}
+          <ObjectStatus tone="info" subtle>Data langsung Supabase</ObjectStatus>
         </div>
       </div>
     </div>
@@ -1163,15 +1138,7 @@ export default function DashboardPage({ session, ready, revision, onOpenBbm }) {
         <div className="loading-lines" aria-hidden="true"><span /><span /><span /></div>
       </div>}
 
-      {ready && master && !master.error && !master.catalog && <MessageStrip tone="info">
-        Salinan master Google Sheets belum tersedia.
-      </MessageStrip>}
-
-      {report?.overlap > 0 && <MessageStrip tone="critical" role="alert" title="Potensi duplikasi data pilot">
-        {report.overlap} transaksi pilot berbagi notifikasi atau order dengan salinan terbaru. Periksa sebelum rekonsiliasi.
-      </MessageStrip>}
-
-      {ready && filters.month && <DashboardFilters key={lane + ":" + defaultMonth} initial={filters}
+      {ready && filters.month && <DashboardFilters key={defaultMonth} initial={filters}
         defaultMonth={defaultMonth || filters.month} today={master?.today ?? ""} options={options} onApply={applyFilters} />}
 
       {error && <MessageStrip tone="negative" role="alert" actions={

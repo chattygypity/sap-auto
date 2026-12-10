@@ -219,9 +219,8 @@ function Dashboard({ session }) {
       {role === "reviewer" && <ExportPage hidden={activeSection !== "export"} session={session}
         supabase={supabase} onImport={refreshIw29} />}
       {activeSection === "bbm" && <Bbm session={session} revision={revision} initialContext={bbmContext} />}
-      {activeSection === "admin" && <AdminData session={session} supabase={supabase} onChange={refreshIw29}
-        onOpenExport={role === "reviewer" ? () => navigate("export") : undefined}
-        onOpenReports={role ? () => navigate("bbm") : undefined} />}
+      {activeSection === "admin" && <AdminData session={session} onChange={refreshIw29}
+        onOpenExport={role === "reviewer" ? () => navigate("export") : undefined} />}
       {activeSection === "accounts" && <UserAccounts session={session} onSelfChange={() => location.reload()} />}
     </main>
   </>;

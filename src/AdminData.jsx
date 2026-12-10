@@ -94,7 +94,7 @@ function ArchiveList({ rows, kind, onRestore }) {
   </div>;
 }
 
-export default function AdminData({ session, supabase, onChange, onOpenExport, onOpenReports }) {
+export default function AdminData({ session, onChange, onOpenExport }) {
   const [kind, setKind] = useState("imports");
   const [filters, setFilters] = useState({ from: "", to: "" });
   const [page, setPage] = useState(0);
@@ -200,9 +200,7 @@ export default function AdminData({ session, supabase, onChange, onOpenExport, o
       </nav>
     </div>
     <div className="page-width workspace-body">
-      {view === "reimport" ? <AdminReimport userId={session.user.id} supabase={supabase}
-        request={body => requestAdminData(token, null, undefined, body)}
-        onOpenExport={onOpenExport} onOpenReports={onOpenReports} /> : <>
+      {view === "reimport" ? <AdminReimport onOpenExport={onOpenExport} /> : <>
       {notice && <MessageStrip tone="positive">{notice}</MessageStrip>}
       {!selected && <form className="panel admin-data-filters" onSubmit={search}>
         <label>Jenis data<select name="kind" defaultValue={kind}>

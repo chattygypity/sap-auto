@@ -116,7 +116,7 @@ test("impor dua periode, tanda terima retry, versi terbaru, dan akses database",
     assert.deepEqual(b.counts, { ready: 1, review: 1, other: 0, revisions: 0, duplicates: 0, read: 3, eligible: 2, skipped: 1, autoRecorded: 1, autoReview: 1 });
     const uploadA = await prepare(fileA, names[0]);
     const a = await commit(uploadA, fileA, names[0]);
-    assert.deepEqual(a.counts, { ready: 0, review: 0, other: 1, revisions: 1, duplicates: 2, read: 4, eligible: 4, skipped: 0, autoRecorded: 2, autoReview: 1 });
+    assert.deepEqual(a.counts, { ready: 0, review: 0, other: 1, revisions: 1, duplicates: 2, read: 4, eligible: 4, skipped: 0, autoRecorded: 1, autoReview: 2 });
     const retried = await commit(uploadA, fileA, names[0]);
     const secondUpload = await prepare(fileA, names[0]);
     const duplicate = await commit(secondUpload, fileA, names[0]);
