@@ -149,11 +149,12 @@ test("laporan harian menghitung tren harian sebulan, DoD, realisasi tanggal & s.
   assert.equal(daily.dailyTrend[7].dexlite, 5);
   assert.equal(daily.dailyTrend[7].dod, 1);
   assert.equal(daily.dailyTrend[8].liters, 30);
-  // YTD through Dec 8 excludes Dec 9 (r5) and includes Mar 10 + Dec 7 + Dec 8
-  assert.deepEqual(daily.departmentsYtd, [
-    { name: "Operasi", count: 3, liters: 45, cost: 585000 },
+  // MTD through Dec 8 includes only 1..8 Dec (r2, r3, r4), excluding Mar 10 (r1) and Dec 9 (r5)
+  assert.deepEqual(daily.departmentsMtd, [
+    { name: "Operasi", count: 2, liters: 25, cost: 325000 },
     { name: "Pemeliharaan", count: 1, liters: 5, cost: 70000 }
   ]);
+  assert.deepEqual(daily.departmentsYtd, daily.departmentsMtd);
   assert.equal(daily.vehicles[0].plate, "DD 10 AA");
   assert.equal(daily.rows.length, 2);
 });

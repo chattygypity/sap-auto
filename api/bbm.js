@@ -75,7 +75,6 @@ async function fetchLaneRowsInRange(db, source, lane, start, end, filters, colum
 
 export function buildDailyReportPayload(allRows, day, baseMeta = {}) {
   const month = day.slice(0, 7);
-  const yearStart = day.slice(0, 4) + "-01-01";
   const monthStart = month + "-01";
   const nextMonth = nextMonthStart(month);
   const prevDay = shiftDay(day, -1);
@@ -83,7 +82,7 @@ export function buildDailyReportPayload(allRows, day, baseMeta = {}) {
   const dayRows = [];
   const prevDayRows = [];
   const monthRows = [];
-  const ytdRows = [];
+  const mtdRows = [];
 
   for (const row of allRows) {
     const d = String(row.day ?? "").slice(0, 10);
@@ -91,7 +90,7 @@ export function buildDailyReportPayload(allRows, day, baseMeta = {}) {
     if (d === day) dayRows.push(row);
     if (d === prevDay) prevDayRows.push(row);
     if (d >= monthStart && d < nextMonth) monthRows.push(row);
-    if (d >= yearStart && d <= day) ytdRows.push(row);
+    if (d >= monthStart && d <= day) mtdRows.push(row);
   }
 
   const sumTotals = (list) => {
@@ -180,21 +179,21 @@ export function buildDailyReportPayload(allRows, day, baseMeta = {}) {
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
 
-  // Departments YTD (1 Jan through selected day)
-  const ytdDeptMap = new Map();
-  for (const r of ytdRows) {
+  // Departments MTD (1st of selected month through selected day)
+  const mtdDeptMap = new Map();
+  for (const r of mtdRows) {
     const name = (r.dept ?? "").trim();
     if (!name) continue;
-    let entry = ytdDeptMap.get(name);
+    let entry = mtdDeptMap.get(name);
     if (!entry) {
       entry = { name, count: 0, liters: 0, cost: 0 };
-      ytdDeptMap.set(name, entry);
+      mtdDeptMap.set(name, entry);
     }
     entry.count += 1;
     entry.liters += Number(r.liters) || 0;
     entry.cost += Number(r.cost) || 0;
   }
-  const departmentsYtd = Array.from(ytdDeptMap.values())
+  const departmentsMtd = Array.from(mtdDeptMap.values())
     .map((d) => ({ name: d.name, count: d.count, liters: round6(d.liters), cost: Math.round(d.cost) }))
     .sort((a, b) => a.name.localeCompare(b.name));
 
@@ -305,7 +304,8 @@ export function buildDailyReportPayload(allRows, day, baseMeta = {}) {
     activeDaysInMonth: activeDays,
     dailyTrend,
     departments,
-    departmentsYtd,
+    departmentsMtd,
+    departmentsYtd: departmentsMtd,
     units,
     vehicles,
     rows,
@@ -531,9 +531,9 @@ export async function getReport(req, res, db, source, role, userId, workflowAdmi
   const result = checked(lane === "pilot" && !csv
     ? await db.rpc("bbm_pilot_report", params) : await db.rpc("bbm_report", { ...params, p_lane: lane }));
   if (rawDay && !csv) {
-    const yearStart = rawDay.slice(0, 4) + "-01-01";
+    const monthStart = month + "-01";
     const prevDay = shiftDay(rawDay, -1);
-    const rangeStart = prevDay < yearStart ? prevDay : yearStart;
+    const rangeStart = prevDay < monthStart ? prevDay : monthStart;
     const rangeEnd = nextMonthStart(month);
     const allRows = await fetchLaneRowsInRange(db, source, lane, rangeStart, rangeEnd, filters, {
       sheets: "legacy_id,sheet_row,day,notif,sap_order,unit,dept,category,fuel,liters,cost,plate,sap_status,origin",

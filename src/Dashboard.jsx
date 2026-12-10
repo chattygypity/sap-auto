@@ -703,41 +703,46 @@ function HorizontalRealizationChart({
   </section>;
 }
 
-function RealizationComparisonSection({ departments, departmentsYtd, periodLabel, isDaily, onDrillDept }) {
+function RealizationComparisonSection({ departments, departmentsCumulative, periodLabel, selectedDay, isDaily, onDrillDept }) {
   const [metric, setMetric] = useState("liters");
   const [hoveredDept, setHoveredDept] = useState(null);
 
-  const { monthRows, ytdRows, monthTotal, ytdTotal } = useMemo(() => {
+  const { monthRows, cumulativeRows, monthTotal, cumulativeTotal } = useMemo(() => {
     const monthMap = new Map(departments.map((d) => [d.name, d]));
-    const ytdSource = Array.isArray(departmentsYtd) && departmentsYtd.length ? departmentsYtd : departments;
-    const ytdMap = new Map(ytdSource.map((d) => [d.name, d]));
-    const names = [...new Set([...monthMap.keys(), ...ytdMap.keys()])];
+    const cumSource = Array.isArray(departmentsCumulative) && departmentsCumulative.length ? departmentsCumulative : departments;
+    const cumMap = new Map(cumSource.map((d) => [d.name, d]));
+    const names = [...new Set([...monthMap.keys(), ...cumMap.keys()])];
 
     const combined = names.map((name) => {
       const m = monthMap.get(name) ?? { name, count: 0, liters: 0, cost: 0 };
-      const y = ytdMap.get(name) ?? { name, count: m.count, liters: m.liters, cost: m.cost };
-      return { name, month: m, ytd: y };
+      const c = cumMap.get(name) ?? { name, count: m.count, liters: m.liters, cost: m.cost };
+      return { name, month: m, cumulative: c };
     });
 
     combined.sort((a, b) =>
-      (Number(b.ytd[metric]) - Number(a.ytd[metric]))
+      (Number(b.cumulative[metric]) - Number(a.cumulative[metric]))
       || (Number(b.month[metric]) - Number(a.month[metric]))
       || a.name.localeCompare(b.name)
     );
 
     const mRows = combined.map((c) => c.month);
-    const yRows = combined.map((c) => c.ytd);
+    const cRows = combined.map((c) => c.cumulative);
     const sumOf = (arr) => ({
       liters: arr.reduce((s, r) => s + (Number(r.liters) || 0), 0),
       cost: arr.reduce((s, r) => s + (Number(r.cost) || 0), 0)
     });
-    return { monthRows: mRows, ytdRows: yRows, monthTotal: sumOf(mRows), ytdTotal: sumOf(yRows) };
-  }, [departments, departmentsYtd, metric]);
+    return { monthRows: mRows, cumulativeRows: cRows, monthTotal: sumOf(mRows), cumulativeTotal: sumOf(cRows) };
+  }, [departments, departmentsCumulative, metric]);
 
   const metricSwitch = <div className="segmented-control" role="group" aria-label="Metrik grafik realisasi">
     <button type="button" aria-pressed={metric === "liters"} onClick={() => setMetric("liters")}>Volume (L)</button>
     <button type="button" aria-pressed={metric === "cost"} onClick={() => setMetric("cost")}>Biaya (Rp)</button>
   </div>;
+
+  const dayNum = isDaily && selectedDay ? Number(selectedDay.slice(8, 10)) : 0;
+  const cumulativeRange = isDaily
+    ? (dayNum > 1 ? `Tanggal 1 s.d. ${periodLabel}` : `Tanggal ${periodLabel}`)
+    : `Januari s.d. ${periodLabel}`;
 
   return <div className="dash-realization-row" aria-label="Perbandingan realisasi BBM dan akumulasi">
     <HorizontalRealizationChart
@@ -753,8 +758,8 @@ function RealizationComparisonSection({ departments, departmentsYtd, periodLabel
     />
     <HorizontalRealizationChart
       title={`Realisasi BBM s.d. ${periodLabel}`}
-      subtitle={`${isDaily ? "1 Jan" : "Januari"} s.d. ${periodLabel} · Total: ${metric === "liters" ? litersFmt.format(ytdTotal.liters) + " L" : "Rp " + idr.format(ytdTotal.cost)}`}
-      rows={ytdRows}
+      subtitle={`${cumulativeRange} · Total: ${metric === "liters" ? litersFmt.format(cumulativeTotal.liters) + " L" : "Rp " + idr.format(cumulativeTotal.cost)}`}
+      rows={cumulativeRows}
       metric={metric}
       toneClass="is-ytd"
       hoveredDept={hoveredDept}
@@ -1101,7 +1106,7 @@ export default function DashboardPage({ session, ready, revision, onOpenBbm }) {
   const hasAnyData = report && (
     report.summary.count > 0
     || (isDaily ? (report.dailyTrend ?? []).some((d) => Number(d.liters) > 0) : (report.trend ?? []).some((t) => Number(t.liters) > 0))
-    || (report.departmentsYtd ?? []).some((d) => Number(d.liters) > 0)
+    || ((isDaily ? (report.departmentsMtd ?? report.departmentsYtd) : report.departmentsYtd) ?? []).some((d) => Number(d.liters) > 0)
   );
 
   return <section className="dashboard-ovp" aria-labelledby="dashboard-title">
@@ -1212,8 +1217,9 @@ export default function DashboardPage({ session, ready, revision, onOpenBbm }) {
 
           <RealizationComparisonSection
             departments={report.departments}
-            departmentsYtd={report.departmentsYtd}
+            departmentsCumulative={isDaily ? (report.departmentsMtd ?? report.departmentsYtd) : report.departmentsYtd}
             periodLabel={periodLabel}
+            selectedDay={filters.day}
             isDaily={isDaily}
             onDrillDept={(deptName) => drillDown("departments", { dept: deptName })}
           />
