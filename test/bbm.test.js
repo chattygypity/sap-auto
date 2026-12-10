@@ -3,6 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import { buildDailyReportPayload, getReport } from "../api/bbm.js";
+import { adminDataRequest } from "../api/admin-data.js";
 
 const dir = new URL("../supabase/migrations/", import.meta.url);
 const source = "fixture";
@@ -135,8 +136,68 @@ test("salinan lengkap, laporan historis, penyaluran pilot, dan pelengkapan SAP",
       ...record,requestId:id(7),notif:"00000092",order:"0000001"
     }),/Supabase/);
 
+    await db.exec("reset role");
+    await db.query("insert into public.admin_data_members(source,user_id) values($1,$2)", [source, reviewer]);
+    const days = ["2026-11-01","2026-11-14","2026-11-15","2026-11-24","2026-11-25","2026-12-01"];
+    for (const [index, day] of days.entries()) {
+      await db.query(
+        `insert into public.bbm_realizations(source,request_id,actor_id,updated_by,status,origin,day,notif,
+          sap_order,sap_status,requester,unit,dept,category,fuel,liters,note,sap_automatic)
+         values($1,$2,$3,$3,'TERCATAT','SAP',$4,$5,$6,'NOCO ORAS','Uji','Sarana','Operasi','Dinas','Pertamax',20,'',true)`,
+        [source,id(80+index),reviewer,day,String(420000+index),String(520000+index)]
+      );
+    }
+    await db.exec("set role service_role");
+    const apiDb = {
+      auth: { getUser: async token => ({ data: { user: { id: token } } }) },
+      async rpc(fn,args) {
+        const values = Object.values(args);
+        const params = values.map((_, index) => "$"+(index+1)).join(",");
+        try {
+          return {data:(await db.query(`select public.${fn}(${params}) as result`,values)).rows[0].result};
+        } catch (error) { return {error}; }
+      }
+    };
+    const requestRates = (actor, body) => adminDataRequest({
+      method: body ? "POST" : "GET", body, url: "/api/admin-data?kind=fuelRates",
+      headers: {authorization:"Bearer "+actor}
+    },apiDb,source);
+    const saveRate = (effectiveOn,rate,revision=0,actor=reviewer) => requestRates(actor,{
+      action:"saveFuelRate",fuel:"Pertamax",effectiveOn,rate,reference:"SK BBM Uji "+effectiveOn,revision
+    });
+    await assert.rejects(requestRates(operator), { code: "PT403" });
+    await assert.rejects(saveRate("2026-11-01","10000",0,operator), { code: "PT403" });
+    await assert.rejects(saveRate("2026-11-31","10000"), { status: 400 });
+    await assert.rejects(saveRate("2026-11-01","0"), { status: 400 });
+    assert.equal((await saveRate("2026-12-01","15000")).repriced,1);
+    assert.equal((await saveRate("2026-11-01","10000")).repriced,5);
+    assert.equal((await saveRate("2026-11-15","12000")).repriced,3);
+    assert.equal((await saveRate("2026-11-25","11000")).repriced,1);
+    assert.equal((await saveRate("2026-11-15","12000")).already,true);
+    await assert.rejects(saveRate("2026-11-15","12500"), { code: "PT409" });
+    const newManual = await post(operator,"manual",{
+      ...record,requestId:id(7),notif:"00000093",order:"0000003",fuel:"Pertamax",day:"2026-11-15"
+    });
+    assert.equal(newManual.cost,18000);
+    assert.equal((await saveRate("2026-11-15","12500",1)).repriced,2);
+    const official = await requestRates(reviewer);
+    assert.equal(official.rates.find(row=>row.effective_on==="2026-11-15").next_effective_on,"2026-11-25");
+    assert.equal(official.history[0].previous.rate,12000);
+    assert.equal(official.history[0].current_value.rate,12500);
+    assert.deepEqual((await db.query(
+      "select rate::int,cost::int from public.bbm_realizations where source=$1 and sap_automatic order by day",[source]
+    )).rows,[
+      {rate:10000,cost:200000},{rate:10000,cost:200000},{rate:12500,cost:250000},
+      {rate:12500,cost:250000},{rate:11000,cost:220000},{rate:15000,cost:300000}
+    ]);
+    assert.equal((await db.query("select cost::int as cost from public.bbm_realizations where id=$1",
+      [newManual.id])).rows[0].cost,18000);
+    assert.equal((await db.query("select rate from public.bbm_rate_on($1,null,'Pertamax','2026-10-31')",
+      [source])).rows[0].rate,null);
+
     await db.exec("reset role; set role authenticated");
     await assert.rejects(db.query("select * from public.bbm_realizations"), /permission denied/);
+    await assert.rejects(db.query("select * from public.bbm_official_rates"), /permission denied/);
     await assert.rejects(db.query("select public.bbm_report(null,null,null,null,null,null,null,null)"), /permission denied/);
   } finally { await db.close(); }
 });

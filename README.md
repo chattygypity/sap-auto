@@ -32,6 +32,12 @@ Di **IW29 → Kandidat SAP**, Admin Sarana BBM membuka **Pipeline** untuk memant
 
 Ringkasan, tren GM, perbandingan unit kerja dan unduhan CSV tersedia per bulan serta filter.
 
+### Tarif Pertamax dan Dexlite
+
+Admin Data membuka **Administrasi → Tarif BBM**, lalu memasukkan jenis BBM, tanggal mulai berlaku (WITA), harga Rp/liter, dan rujukan resmi. Untuk kenaikan atau penurunan di tengah bulan, gunakan **Tambah tarif** pada tanggal efektif yang baru. Gunakan **Koreksi** hanya untuk memperbaiki data pada tanggal efektif yang sudah tercatat.
+
+Impor SAP dan penyaluran baru memakai tarif efektif terakhir pada tanggal transaksi. Tarif historis menghitung ulang realisasi SAP otomatis pada rentang terkait. Tarif penyaluran yang sudah dicatat manual mengikuti nilai yang disimpan saat penyaluran. Perubahan tarif memiliki audit pelaku, waktu, nilai lama dan baru, dan jumlah realisasi otomatis yang dihitung ulang.
+
 ## Administrasi data
 
 Terapkan migrasi `20261207153612_admin_data_preview.sql` dan `20261207154800_admin_data_archive.sql` pada Supabase Preview. Pengelola database memberi akses kepada akun Supabase Auth yang ditunjuk untuk dataset yang sama dengan `IW29_SAP_SOURCE`:

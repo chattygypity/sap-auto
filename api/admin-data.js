@@ -18,6 +18,22 @@ export async function adminDataRequest(req, db, source) {
   const userId = await authenticatedUser(req, db, "Masuk untuk membuka Administrasi.");
   if (req.method === "POST") {
     const { action, kind, id, requestId, reason, demo } = req.body ?? {};
+    if (action === "saveFuelRate") {
+      const { fuel, effectiveOn, rate, reference, revision } = req.body;
+      const effective = typeof effectiveOn === "string"
+        ? dateParam(new URLSearchParams({ effectiveOn }), "effectiveOn") : null;
+      if (!["Pertamax", "Dexlite"].includes(fuel) || !effective || !effective.startsWith("20")
+          || typeof rate !== "string" || !/^\d{1,10}(?:\.\d{1,2})?$/.test(rate)
+          || Number(rate) <= 0 || Number(rate) > 1000000000
+          || typeof reference !== "string" || !reference.trim() || reference.trim().length > 300
+          || !Number.isInteger(revision) || revision < 0 || revision > 2147483647) {
+        throw new HttpError(400, "Periksa jenis BBM, tanggal berlaku, tarif, dan rujukan resmi.");
+      }
+      return checked(await db.rpc("bbm_admin_rate_save", {
+        p_source: source, p_actor: userId, p_fuel: fuel, p_effective: effective,
+        p_rate: rate, p_reference: reference.trim(), p_revision: revision
+      }));
+    }
     if ((action !== "archive" && action !== "restore") || typeof id !== "string" || !UUID.test(id)
         || typeof reason !== "string" || !reason.trim() || reason.trim().length > 250) {
       throw new HttpError(400, "Pilih data dan isi alasan maksimal 250 karakter.");
@@ -34,6 +50,9 @@ export async function adminDataRequest(req, db, source) {
 
   const params = new URL(req.url, "http://localhost").searchParams;
   const kind = params.get("kind");
+  if (kind === "fuelRates") {
+    return checked(await db.rpc("bbm_admin_rate_list", { p_source: source, p_actor: userId }));
+  }
   if (kind === null) {
     const membership = checked(await db.from("admin_data_members").select("user_id")
       .eq("source", source).eq("user_id", userId).maybeSingle());

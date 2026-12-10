@@ -76,7 +76,8 @@ test("impor dua periode, tanda terima retry, versi terbaru, dan akses database",
     );
     const files = (await readdir(migrations)).filter(name => name.endsWith(".sql")).sort();
     const historical = files.find(name => name.endsWith("_iw29_historical_bbm_volume.sql"));
-    for (const migration of files.filter(name => name !== historical)) {
+    const officialRates = files.find(name => name.endsWith("_bbm_official_fuel_rates.sql"));
+    for (const migration of files.filter(name => name !== historical && name !== officialRates)) {
       await db.exec(await readFile(new URL(migration, migrations), "utf8"));
     }
     await db.query("insert into auth.users values ($1)", [user]);

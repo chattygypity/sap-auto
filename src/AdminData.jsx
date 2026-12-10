@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { FioriIcon, MessageBox, MessageStrip, ObjectStatus } from "./FioriUI.jsx";
+import AdminFuelRates from "./AdminFuelRates.jsx";
 import AdminReimport from "./AdminReimport.jsx";
 
 const entityLabels = { imports: "Batch IW29", trips: "Trip Odometer" };
@@ -111,13 +112,15 @@ export default function AdminData({ session, onChange, onOpenExport }) {
   const heading = useRef(null);
   const focusHeading = useRef(false);
   const token = session.access_token;
+  const requestRates = useCallback((signal, body) =>
+    requestAdminData(token, body ? null : { kind: "fuelRates" }, signal, body), [token]);
   const archiveView = view === "archive";
   const query = new URLSearchParams(selected ? { kind, id: selected }
     : { kind, ...filters, page, ...(archiveView && { view: "archive" }) }).toString();
   const current = result?.query === query ? result : null;
 
   useEffect(() => {
-    if (view === "reimport") return;
+    if (view === "reimport" || view === "fuelRates") return;
     const controller = new AbortController();
     requestAdminData(token, query, controller.signal).then(
       data => { if (!controller.signal.aborted) setResult({ query, data }); },
@@ -197,10 +200,12 @@ export default function AdminData({ session, onChange, onOpenExport }) {
         <button type="button" aria-pressed={view === "active"} onClick={() => changeView("active")}>Data aktif</button>
         <button type="button" aria-pressed={archiveView} onClick={() => changeView("archive")}>Arsip</button>
         <button type="button" aria-pressed={view === "reimport"} onClick={() => changeView("reimport")}>Impor ulang</button>
+        <button type="button" aria-pressed={view === "fuelRates"} onClick={() => changeView("fuelRates")}>Tarif BBM</button>
       </nav>
     </div>
     <div className="page-width workspace-body">
-      {view === "reimport" ? <AdminReimport onOpenExport={onOpenExport} /> : <>
+      {view === "fuelRates" ? <AdminFuelRates request={requestRates} onChange={onChange} />
+        : view === "reimport" ? <AdminReimport onOpenExport={onOpenExport} /> : <>
       {notice && <MessageStrip tone="positive">{notice}</MessageStrip>}
       {!selected && <form className="panel admin-data-filters" onSubmit={search}>
         <label>Jenis data<select name="kind" defaultValue={kind}>
