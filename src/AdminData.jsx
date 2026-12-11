@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { FioriIcon, MessageBox, MessageStrip, ObjectStatus } from "./FioriUI.jsx";
 import AdminFuelRates from "./AdminFuelRates.jsx";
 import AdminReimport from "./AdminReimport.jsx";
+import AdminMasterData from "./AdminMasterData.jsx";
+import AdminPhotoRetention from "./AdminPhotoRetention.jsx";
 
 const entityLabels = { imports: "Batch IW29", trips: "Trip Odometer" };
 const tripStatuses = {
@@ -114,13 +116,15 @@ export default function AdminData({ session, onChange, onOpenExport }) {
   const token = session.access_token;
   const requestRates = useCallback((signal, body) =>
     requestAdminData(token, body ? null : { kind: "fuelRates" }, signal, body), [token]);
+  const requestPhotos = useCallback((params, signal, body) =>
+    requestAdminData(token, { kind: "photos", ...params }, signal, body), [token]);
   const archiveView = view === "archive";
   const query = new URLSearchParams(selected ? { kind, id: selected }
     : { kind, ...filters, page, ...(archiveView && { view: "archive" }) }).toString();
   const current = result?.query === query ? result : null;
 
   useEffect(() => {
-    if (view === "reimport" || view === "fuelRates") return;
+    if (["reimport", "fuelRates", "master", "photos"].includes(view)) return;
     const controller = new AbortController();
     requestAdminData(token, query, controller.signal).then(
       data => { if (!controller.signal.aborted) setResult({ query, data }); },
@@ -201,10 +205,14 @@ export default function AdminData({ session, onChange, onOpenExport }) {
         <button type="button" aria-pressed={archiveView} onClick={() => changeView("archive")}>Arsip</button>
         <button type="button" aria-pressed={view === "reimport"} onClick={() => changeView("reimport")}>Impor ulang</button>
         <button type="button" aria-pressed={view === "fuelRates"} onClick={() => changeView("fuelRates")}>Tarif BBM</button>
+        <button type="button" aria-pressed={view === "master"} onClick={() => changeView("master")}>Master Data</button>
+        <button type="button" aria-pressed={view === "photos"} onClick={() => changeView("photos")}>Foto Odometer</button>
       </nav>
     </div>
     <div className="page-width workspace-body">
       {view === "fuelRates" ? <AdminFuelRates request={requestRates} onChange={onChange} />
+        : view === "master" ? <AdminMasterData token={token} onChange={onChange} />
+        : view === "photos" ? <AdminPhotoRetention request={requestPhotos} />
         : view === "reimport" ? <AdminReimport onOpenExport={onOpenExport} /> : <>
       {notice && <MessageStrip tone="positive">{notice}</MessageStrip>}
       {!selected && <form className="panel admin-data-filters" onSubmit={search}>

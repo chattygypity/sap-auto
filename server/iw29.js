@@ -98,7 +98,7 @@ function normalize(number, values) {
       reportedBy, description, sortField } };
 }
 
-function checkArchive(bytes) {
+export function checkArchive(bytes, inspectEntry) {
   return new Promise((resolve, reject) => {
     yauzl.fromBuffer(bytes, { lazyEntries: true }, (error, zip) => {
       if (error) return reject(error);
@@ -112,7 +112,14 @@ function checkArchive(bytes) {
           reject(new InvalidWorkbook("Isi Excel melebihi batas pemrosesan."));
           return;
         }
-        zip.readEntry();
+        if (inspectEntry) {
+          Promise.resolve().then(() => inspectEntry(zip, entry)).then(() => zip.readEntry(), failure => {
+            zip.close();
+            reject(failure);
+          });
+        } else {
+          zip.readEntry();
+        }
       });
       zip.readEntry();
     });
