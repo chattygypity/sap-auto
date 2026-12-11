@@ -1,0 +1,97 @@
+.rkap-heading,
+.rkap-pane {
+  margin-block: 0 1rem;
+}
+
+.rkap-pane {
+  padding: 1rem;
+  min-width: 0;
+}
+
+.rkap-pane > * + * {
+  margin-top: .75rem;
+}
+
+.rkap-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: .75rem;
+}
+
+.rkap-controls label {
+  display: grid;
+  gap: .25rem;
+  min-width: 0;
+}
+
+.rkap-controls input,
+.rkap-controls select {
+  max-width: 100%;
+}
+
+.rkap-pane .table-scroll {
+  overflow: auto;
+}
+
+.rkap-lines input {
+  width: 7.25rem;
+}
+
+.rkap-errors {
+  padding-inline-start: 1.5rem;
+}
+
+.rkap-history-button {
+  margin-inline-start: .5rem;
+}
+
+.rkap-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+  gap: .75rem;
+}
+
+.rkap-kpi-card {
+  padding: 1rem;
+}
+
+.rkap-kpi-card > strong {
+  display: block;
+  margin-block: .5rem;
+  font-size: 1.25rem;
+}
+
+.rkap-kpi-card dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.rkap-kpi-card dd {
+  margin: 0;
+}
+
+.rkap-trend td:nth-child(2),
+.rkap-trend td:nth-child(3) {
+  min-width: 7.5rem;
+}
+
+.rkap-bar {
+  display: block;
+  height: .35rem;
+  margin-block-start: .35rem;
+  border-radius: .25rem;
+  background: #336b87;
+}
+
+.rkap-bar.actual {
+  background: #117d59;
+}
+
+.rkap-check {
+  display: flex;
+  gap: .5rem;
+  align-items: baseline;
+  margin-block: .75rem;
+}

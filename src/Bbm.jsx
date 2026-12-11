@@ -193,7 +193,7 @@ function ReportTable({ view, report, page, setPage }) {
   </>;
 }
 
-export default function Bbm({ session, initialContext, revision }) {
+export default function Bbm({ session, initialContext, revision, onRkap }) {
   const [master, setMaster] = useState(null);
   const [masterAttempt, setMasterAttempt] = useState(0);
   const [view, setView] = useState(initialContext?.view ?? "departments");
@@ -278,6 +278,7 @@ export default function Bbm({ session, initialContext, revision }) {
             <p className="page-subtitle">Laporan BBM dari impor SAP dan pencatatan langsung di Supabase.</p>
           </div>
           <div className="fiori-header-actions">
+            {onRkap && <button type="button" className="secondary" onClick={onRkap}>RKAP dan realisasi</button>}
             <button type="button" className="secondary bbm-download" disabled={download?.busy || !report?.summary.count} onClick={exportCsv}>
               <FioriIcon name="download" size={16} />
               <span>{download?.busy ? "Menyiapkan CSV…" : "Unduh rincian CSV"}</span>

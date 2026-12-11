@@ -81,6 +81,52 @@ Konfigurasi SMTP khusus di Supabase untuk pengiriman ke pengguna di luar tim pro
 
 Undangan dan reset kata sandi berbagi kuota email proyek. Jika muncul HTTP 429 karena kuota email, tunggu sampai kuota tersedia. Untuk pengiriman rutin, aktifkan SMTP khusus dan sesuaikan batas email pada pengaturan Auth. [Batas pengiriman Supabase Auth](https://supabase.com/docs/guides/auth/rate-limits)
 
+## RKAP BBM
+
+Menu **RKAP BBM** mendukung pagu bulanan per unit dan jenis BBM. Perencana dapat mengunduh template kosong, menyalin versi terbit, mengisi draf di web, atau mengunggah XLSX untuk pratinjau. Penyetuju dapat mengembalikan draf atau menerbitkannya. Pembaca dapat membuka versi terbit dan arsip.
+
+Terapkan migrasi [RKAP BBM](supabase/migrations/20261209154914_rkap_bbm.sql) pada Supabase lingkungan uji sebelum membuka menu di Preview. Migrasi memasang master awal 15 unit RKAP 2027 untuk sumber `iw29` dan bucket privat `rkap-private`. Jika Preview memakai nilai `IW29_SAP_SOURCE` lain, daftarkan master dan pemetaan yang telah diperiksa untuk lingkup tersebut. Jenis BBM tahap awal adalah Pertamax dan Dexlite. Dua kode master tanpa cost center adalah `PENUGASAN_SI` dan `BU_NON_SEMEN`.
+
+Pengelola database menetapkan satu peran RKAP per akun dan lingkup. Gunakan ID akun Supabase Auth yang memang ditunjuk sebagai perencana atau penyetuju.
+
+```sql
+insert into public.rkap_members(source,user_id,role)
+values
+  ('<IW29_SAP_SOURCE>', '<UUID akun Perencana>', 'planner'),
+  ('<IW29_SAP_SOURCE>', '<UUID akun Keuangan>', 'approver')
+on conflict (source,user_id) do update set role=excluded.role;
+```
+
+Gunakan `reader` untuk akun yang hanya membaca versi terbit dan arsip. Pertahankan kode unit sebagai teks agar nol awal tetap terbaca. Isi 0 untuk pagu nihil dan isi tarif pada setiap baris. Perencana menyimpan hasil pratinjau ke draf sebelum mengajukannya. Sebelum menerbitkan RKAP 2027, cocokkan hasil dengan 419.707,54 liter, Rp7.773.613.165 sebelum admin, dan Rp8.317.766.086 termasuk admin 7%.
+
+### Laporan dan tutup bulan
+
+Terapkan [migrasi laporan RKAP](supabase/migrations/20261209160320_rkap_bbm_kpi.sql) setelah migrasi master. Akun RKAP dapat membuka **Laporan BBM → RKAP dan realisasi** atau masuk melalui menu **RKAP BBM**. Laporan memakai realisasi Pilot Supabase. Pilih bulan, departemen, jenis BBM, dan versi. Filter pengecualian mempersempit rincian transaksi. Ringkasan dan tren memakai seluruh transaksi dalam cakupan departemen dan jenis BBM terpilih. Unduhan KPI memuat ringkasan bulan, departemen, tren dan YTD. Unduhan transaksi mengikuti filter rincian aktif.
+
+- Pemetaan membaca `rkap_unit_aliases` berdasarkan tanggal penyaluran. Alias departemen dan unit yang berlaku didahulukan, lalu alias departemen dengan kolom `actual_unit` kosong. Beberapa padanan berbeda dengan prioritas yang sama muncul sebagai pengecualian. Pengelola data memeriksa alias belum terpetakan dan mengatur `valid_from` serta `valid_until` yang eksklusif sebelum penutupan resmi.
+- Rupiah KPI memakai biaya sebelum admin. Pagu termasuk admin ditampilkan sebagai informasi. Bulan terbuka bersifat sementara. YTD mengikuti rangkaian bulan yang sudah ditutup mulai Januari pada sumber terpilih.
+- Penyetuju memilih **Siapkan tutup bulan** setelah bulan berakhir di WITA. Cocokkan jumlah transaksi, liter dan rupiah dengan laporan BBM dari sumber yang sama, pastikan bulan lengkap, lalu isi alasan. Transaksi `SAP_MENYUSUL` disertakan saat penutupan jika penyetuju menyetujuinya secara eksplisit.
+- Penutupan menyimpan rincian dan hasil pemetaan per transaksi, waktu cutoff, sumber, versi pagu, dan alasan. Mode versi **Otomatis per bulan** memakai pagu pada waktu penutupan untuk bulan tertutup dan pagu aktif untuk bulan terbuka. Pilih versi pembanding secara eksplisit untuk membandingkan realisasi tertutup dengan pagu lain. Koreksi melalui **Siapkan revisi tutup bulan**. Revisi lama bisa dipilih dari daftar penutupan.
+
+### Alokasi dan KPI kendaraan
+
+Terapkan [migrasi kendaraan RKAP](supabase/migrations/20261209162246_rkap_bbm_vehicles.sql) setelah migrasi laporan. Perencana memakai **RKAP BBM → Riwayat nopol kendaraan** untuk memilih identitas dari Administrasi Master Data BBM atau katalog lama yang tersimpan di Supabase dan menetapkan nopol berdasarkan masa berlaku. Saat pelat berubah, gunakan **Ganti nopol** pada kendaraan yang sama. Tanggal akhir berlaku secara eksklusif. Sistem menolak satu nopol atau kendaraan dengan interval yang bertabrakan. Nopol sementara, kosong, ganda, atau belum dipetakan tetap tampil sebagai pengecualian dalam laporan.
+
+- Perencana membuka draf dan memilih **Alokasi pagu per kendaraan**. Isi liter untuk bulan, departemen, dan jenis BBM yang dipilih. Total alokasi dibatasi pagu induk. Rupiah alokasi memakai tarif dari pagu induk. Jika pagu akan dikurangi lewat web atau Excel, sesuaikan alokasi kendaraan terlebih dahulu. Salinan versi membawa alokasi kendaraan yang masih memiliki nopol berlaku pada bulan pagu di draf baru.
+- **Usulan dari histori realisasi** memakai porsi liter dari satu bulan tutup yang dipilih pada sumber yang sama. Porsi kendaraan yang belum terpetakan atau masa berlaku nopolnya habis untuk bulan pagu tetap menjadi sisa. Perencana dapat meninjau, mengubah, lalu menyimpan usulan ke draf.
+- Buka **Laporan BBM → RKAP dan realisasi → Per kendaraan** untuk melihat serapan liter dan rupiah, transaksi, ekspor CSV, serta rekonsiliasi pagu departemen. Kendaraan pool mengikuti departemen transaksi. Kendaraan tanpa alokasi tetap muncul jika ada realisasi.
+- Penutupan menyimpan padanan kendaraan yang berlaku pada tanggal transaksi. Penutupan lama yang dibuat sebelum tahap kendaraan menampilkan nopol asli dengan status penutupan sebelum pemetaan. Penyetuju dapat membuat revisi penutupan untuk merekam padanan kendaraan pada periode itu.
+
+### Prognosa BBM dan uji balik
+
+Terapkan [migrasi prognosa](supabase/migrations/20261209164247_rkap_bbm_forecast.sql) setelah migrasi kendaraan. Buka **Laporan BBM → RKAP dan realisasi → Prognosa**. Pilih tahun lewat filter periode, satu departemen, dan satu jenis BBM. **Batas data** memakai bulan yang sudah berakhir di WITA. Laporan mengambil revisi penutupan terbaru sampai batas itu. Angka rupiah memakai biaya sebelum admin.
+
+- **Departemen.** Perencana mengisi hari operasi aktual untuk bulan tutup dan hari operasi yang direncanakan untuk bulan selanjutnya. Estimasi liter memakai total liter historis dibagi total hari operasi, dikalikan rencana hari operasi.
+- **Kendaraan.** Pilih satu kendaraan terdaftar. Perencana mengisi rencana kilometer untuk departemen dan jenis BBM tersebut. Estimasi memakai liter per kilometer dari transaksi yang terhubung satu banding satu dengan perjalanan berstatus `VERIFIED` pada revisi odometer yang sesuai. Kalibrasi memerlukan seluruh liter kendaraan pada kelompok dan bulan referensi memiliki pasangan. Liter dengan pemetaan yang tidak pasti ditampilkan sebagai pengecualian. Penutupan baru menyimpan pasangan terverifikasi. Penutupan sebelum migrasi ini memerlukan revisi penutupan untuk menyimpan bukti odometer.
+- **Tarif rencana.** Perencana dapat menetapkan tarif per bulan. Jika kosong, tarif efektif memakai total biaya dibagi total liter pada bulan pelatihan. Isi aktivitas 0 untuk rencana nihil. Sel kosong menandakan rencana aktivitas belum tersedia.
+- **Kalibrasi dan uji balik.** Model memakai tiga bulan layak terbaru dari 12 bulan terakhir. Setiap bulan uji memakai tiga bulan lebih awal, lalu membandingkan prediksi dengan realisasi dengan memakai aktivitas aktual bulan uji sebagai pengali. Laporan menampilkan maksimal tiga bulan uji terbaru berikut galat dan bias liter serta rupiah. Estimasi berbasis model memerlukan minimal satu bulan uji yang layak.
+- **Angka setahun.** Total terdiri atas realisasi tutup bulan sampai batas data dan estimasi sesudahnya. Bulan yang belum lengkap tetap terlihat. Total tahunan tampil setelah semua angka bulanan tersedia. Unduh CSV untuk membawa rincian dan dasar perhitungan bulanan ke laporan.
+
 ## PWA Odometer
 
 Buka **Odometer** atau halaman `/odometer/` pada deployment SAP-AUTO. Aplikasi HTTPS dapat dipasang dari menu browser ponsel. Driver yang sudah pernah masuk dan membuka penugasan dapat mengambil foto awal dan akhir saat offline. Foto menunggu di IndexedDB dan dikirim dalam urutan pengambilan saat aplikasi kembali terhubung dengan akun yang sama. Data situs yang dihapus dari browser ikut menghapus antrean lokal.

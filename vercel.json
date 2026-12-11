@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
-  "functions": { "api/iw29.js": { "maxDuration": 60 }, "api/pendamping.js": { "maxDuration": 60 }, "api/bbm.js": { "maxDuration": 30 }, "api/odometer.js": { "maxDuration": 40 }, "api/admin-data.js": { "maxDuration": 60 } },
+  "functions": { "api/iw29.js": { "maxDuration": 60 }, "api/pendamping.js": { "maxDuration": 60 }, "api/bbm.js": { "maxDuration": 30 }, "api/odometer.js": { "maxDuration": 40 }, "api/admin-data.js": { "maxDuration": 60 }, "api/rkap.js": { "maxDuration": 30 } },
   "rewrites": [
     { "source": "/odometer", "destination": "/odometer/index.html" },
     { "source": "/odometer/", "destination": "/odometer/index.html" }

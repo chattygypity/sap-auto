@@ -8,6 +8,9 @@ import Iw29 from "./Iw29.jsx";
 import AdminData, { requestAdminData } from "./AdminData.jsx";
 import UserAccounts, { requestAccounts } from "./UserAccounts.jsx";
 import AccountPassword from "./AccountPassword.jsx";
+import Rkap from "./Rkap.jsx";
+import { requestRkap } from "./rkap-client.js";
+import RkapReport from "./RkapReport.jsx";
 import { FioriIcon, MessageStrip } from "./FioriUI.jsx";
 import "./style.css";
 
@@ -63,7 +66,7 @@ function Login() {
 }
 
 const moduleLabels = { dashboard: "Dashboard", iw29: "IW29", export: "Ekspor SAP", bbm: "Laporan BBM",
-  admin: "Administrasi", accounts: "Pengguna & Akses" };
+  rkap: "RKAP BBM", rkapReport: "RKAP dan realisasi BBM", admin: "Administrasi", accounts: "Pengguna & Akses" };
 const roleNames = { reviewer: "Reviewer", operator: "Operator" };
 
 function UserMenu({ session, role, workflowAdmin, dataAdmin, accountAdmin }) {
@@ -123,7 +126,7 @@ function UserMenu({ session, role, workflowAdmin, dataAdmin, accountAdmin }) {
   </div>;
 }
 
-function AppHeader({ session, role, workflowAdmin, dataAdmin, accountAdmin, section, onNavigate }) {
+function AppHeader({ session, role, workflowAdmin, dataAdmin, accountAdmin, rkapRole, section, onNavigate }) {
   return <header className="app-header" data-section={section}>
     <div className="top">
       <div className="brand">
@@ -132,8 +135,9 @@ function AppHeader({ session, role, workflowAdmin, dataAdmin, accountAdmin, sect
       </div>
       {session && <nav className="app-nav" aria-label="Navigasi utama">
         {Object.entries(moduleLabels)
+          .filter(([key]) => key !== "rkapReport")
           .filter(([key]) => key === "admin" ? dataAdmin : key === "accounts" ? accountAdmin
-            : role && (key !== "export" || role === "reviewer"))
+            : key === "rkap" ? rkapRole : role && (key !== "export" || role === "reviewer"))
           .map(([key, label]) =>
             <button type="button" key={key} aria-current={section === key ? "page" : undefined}
               onClick={() => onNavigate(key)}><span>{label}</span></button>)}
@@ -153,19 +157,23 @@ function AppHeader({ session, role, workflowAdmin, dataAdmin, accountAdmin, sect
 function Dashboard({ session }) {
   const hasNotifLink = /^\d{6,20}$/.test(new URLSearchParams(location.search).get("notif") ?? "");
   const [section, setSection] = useState(hasNotifLink ? "iw29" : "dashboard");
+  const [rkapOrigin, setRkapOrigin] = useState("rkap");
   const [revision, setRevision] = useState(0);
   const [accessInfo, setAccessInfo] = useState({ role: "", workflowAdmin: false });
   const [dataAdmin, setDataAdmin] = useState(null);
   const [accountAdmin, setAccountAdmin] = useState(null);
+  const [rkapAccess, setRkapAccess] = useState(null);
   const [bbmContext, setBbmContext] = useState(null);
   const main = useRef(null);
   const moveFocus = useRef(false);
   const { role, workflowAdmin } = accessInfo;
+  const rkapRole = rkapAccess?.token === session.access_token ? rkapAccess.role : undefined;
   let activeSection = section;
   if ((section === "export" && role !== "reviewer") || (section === "admin" && !dataAdmin)
-      || (section === "accounts" && !accountAdmin)) activeSection = "dashboard";
-  if (!role && activeSection !== "admin" && activeSection !== "accounts") {
-    activeSection = dataAdmin ? "admin" : accountAdmin ? "accounts" : activeSection;
+      || (section === "accounts" && !accountAdmin)
+      || (["rkap","rkapReport"].includes(section) && !rkapRole)) activeSection = "dashboard";
+  if (!role && !["admin","accounts","rkap","rkapReport"].includes(activeSection)) {
+    activeSection = dataAdmin ? "admin" : accountAdmin ? "accounts" : rkapRole ? "rkap" : activeSection;
   }
 
   useEffect(() => {
@@ -177,6 +185,10 @@ function Dashboard({ session }) {
     requestAccounts(session.access_token, null, controller.signal).then(
       access => { if (!controller.signal.aborted) setAccountAdmin(access.allowed === true); },
       () => { if (!controller.signal.aborted) setAccountAdmin(false); }
+    );
+    requestRkap(session.access_token, null, undefined, controller.signal).then(
+      access => { if (!controller.signal.aborted) setRkapAccess({token:session.access_token, role:access.role ?? null}); },
+      () => { if (!controller.signal.aborted) setRkapAccess({token:session.access_token, role:null}); }
     );
     return () => controller.abort();
   }, [session.access_token]);
@@ -195,6 +207,10 @@ function Dashboard({ session }) {
     moveFocus.current = true;
     setSection(next);
   }
+  function openRkap(origin) {
+    setRkapOrigin(origin);
+    navigate("rkapReport");
+  }
 
   const openBbm = useCallback((context) => {
     setBbmContext({ ...context, key: Date.now() + ":" + Math.random() });
@@ -210,15 +226,18 @@ function Dashboard({ session }) {
   const refreshIw29 = useCallback(() => setRevision((old) => old + 1), []);
   return <>
     <AppHeader session={session} role={role} workflowAdmin={workflowAdmin}
-      dataAdmin={dataAdmin} accountAdmin={accountAdmin}
-      section={activeSection} onNavigate={navigate} />
+      dataAdmin={dataAdmin} accountAdmin={accountAdmin} rkapRole={rkapRole}
+      section={activeSection === "rkapReport" ? rkapOrigin : activeSection} onNavigate={navigate} />
     <main ref={main} tabIndex={-1} className="app-main">
       {activeSection === "dashboard" && <DashboardPage session={session} ready={Boolean(role)} revision={revision} onOpenBbm={openBbm} />}
       <Iw29 session={session} revision={revision} onRole={handleRole} hidden={activeSection !== "iw29"}
-        allowOdoRedirect={dataAdmin === false && accountAdmin === false} />
+        allowOdoRedirect={dataAdmin === false && accountAdmin === false && rkapRole === null} />
       {role === "reviewer" && <ExportPage hidden={activeSection !== "export"} session={session}
         supabase={supabase} onImport={refreshIw29} />}
-      {activeSection === "bbm" && <Bbm session={session} revision={revision} initialContext={bbmContext} />}
+      {activeSection === "bbm" && <Bbm session={session} revision={revision} initialContext={bbmContext}
+        onRkap={rkapRole ? () => openRkap("bbm") : undefined} />}
+      {activeSection === "rkap" && <Rkap session={session} role={rkapRole} supabase={supabase} onReport={() => openRkap("rkap")} />}
+      {activeSection === "rkapReport" && <RkapReport session={session} role={rkapRole} onBack={() => navigate(rkapOrigin)} />}
       {activeSection === "admin" && <AdminData session={session} onChange={refreshIw29}
         onOpenExport={role === "reviewer" ? () => navigate("export") : undefined} />}
       {activeSection === "accounts" && <UserAccounts session={session} onSelfChange={() => location.reload()} />}
